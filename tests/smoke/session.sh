@@ -622,8 +622,11 @@ close_window() { # close_window <title>: asks the window to close, like its clos
     ev "$(titled "$1").forEach(w => w.delete(global.get_current_time())), 1" >/dev/null
     for _ in $(seq 15); do [ "$(ev "$(titled "$1").length")" = 0 ] && break; sleep 0.2; done
 }
-place_window() { # place_window <title> x y w h: moves the window like the user would (through Mutter)
+place_window() { # place_window <title> x y w h: moves the window like the user would (through Mutter), and waits until it is there
     ev "$(titled "$1")[0].move_resize_frame(true, $2, $3, $4, $5), 1" >/dev/null
+    # The application takes the new frame a moment later, longer when the machine is busy; a drag
+    # at the new place before that would miss the window.
+    await_true "$(frame_of "$1") === '[$2,$3,$4,$5]'"
 }
 stop_apps() { # kills the probes and waits until their windows (also dialogs and second windows) are gone
     kill "${MEM_PIDS[@]}" 2>/dev/null
