@@ -876,3 +876,43 @@ test('the resized flag changes nothing for a tiled or maximised window', () => {
     const maximised = rememberWindow(before, 'a', {frame: WORK, maximized: true, resized: true});
     assert.deepEqual(maximised.a.sizeBefore, {width: FRAME.width, height: FRAME.height});
 });
+
+// --- the workspace (issue: window memory does nothing on workspaces 2 and later) ---
+
+test('a window is remembered with its workspace and placed back on it', () => {
+    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
+    assert.equal(placementFor(places, 'app', [{id: 'A', workArea: WORK}]).workspace, 2);
+});
+
+test('a save that does not know the workspace keeps the one remembered before', () => {
+    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
+    // The opening size an application gives its new window, followed before it was placed.
+    const later = rememberInitialSize(places, 'app', {...FRAME, width: 700}, [], {width: 800, height: 600});
+    assert.equal(later.app.workspace, 2);
+    assert.equal(rememberWindow(places, 'app', {frame: FRAME}).app.workspace, 2);
+});
+
+test('a stored workspace reads back; a corrupt one drops the entry', () => {
+    const text = JSON.stringify({
+        good: {frame: FRAME, workspace: 3},
+        negative: {frame: FRAME, workspace: -1},
+        fraction: {frame: FRAME, workspace: 1.5},
+        word: {frame: FRAME, workspace: 'two'},
+    });
+    assert.deepEqual(parsePlaces(text), {good: {frame: FRAME, workspace: 3}});
+});
+
+test('a second window of an open application is not sent to the remembered workspace', () => {
+    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
+    const placement = placementForSecondWindow(places, 'app', {
+        defaultSize: {width: 400, height: 300}, siblings: [FRAME], monitors: [{workArea: WORK}],
+    });
+    assert.equal('workspace' in placement, false);
+});
+
+test('a window on all workspaces leaves no workspace remembered', () => {
+    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
+    const later = rememberWindow(places, 'app', {frame: FRAME, workspace: null});
+    assert.equal('workspace' in later.app, false);
+    assert.equal('workspace' in placementFor(later, 'app', [{id: 'A', workArea: WORK}]), false);
+});

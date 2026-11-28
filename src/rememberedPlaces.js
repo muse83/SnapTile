@@ -21,6 +21,8 @@
 // Each of them may also hold `monitor`, the id of the monitor the window was on (see ADR 0012),
 // and a free window `offset`, {x, y}: its position relative to that monitor's work area. Both
 // are left out when the monitor had no id; the frame is then all that tells the monitor.
+// And `workspace`, the number of the workspace the window was on, counted from 0 (ADR 0019); left
+// out for a window that was on all workspaces (a state with `workspace: null`).
 
 import {TILES, pixelsPerCm, tileRect} from './tileDecision.js';
 
@@ -59,13 +61,18 @@ function copySize({width, height}) {
     return {width, height};
 }
 
+/** Whether the value is the number of a workspace: a whole number from 0. */
+function isWorkspace(value) {
+    return Number.isInteger(value) && value >= 0;
+}
+
 function isOffset(value) {
     return typeof value === 'object' && value !== null &&
         Number.isFinite(value.x) && Number.isFinite(value.y);
 }
 
 /** The stored entry for a window state, a copy that shares nothing with the state. */
-function entryOf({frame, tile, maximized, sizeBefore, monitor, offset}) {
+function entryOf({frame, tile, maximized, sizeBefore, monitor, offset, workspace}) {
     const entry = {frame: copyFrame(frame)};
     if (tile)
         entry.tile = tile;
@@ -78,6 +85,8 @@ function entryOf({frame, tile, maximized, sizeBefore, monitor, offset}) {
         if (offset)
             entry.offset = {x: offset.x, y: offset.y};
     }
+    if (isWorkspace(workspace))
+        entry.workspace = workspace;
     return entry;
 }
 
@@ -94,6 +103,8 @@ function isEntry(entry) {
     if ('sizeBefore' in entry && !isSize(entry.sizeBefore))
         return false;
     if ('monitor' in entry && (typeof entry.monitor !== 'string' || entry.monitor === ''))
+        return false;
+    if ('workspace' in entry && !isWorkspace(entry.workspace))
         return false;
     // A relative position means nothing without the monitor it is relative to.
     return !('offset' in entry) || ('monitor' in entry && isOffset(entry.offset));
@@ -188,7 +199,10 @@ export function rememberWindow(places, key, state, monitors = []) {
     const frame = free && known && !state.resized ? {...state.frame, ...known} : state.frame;
     const result = {...places};
     delete result[key]; // re-insert, so the most recently used application stays last
-    result[key] = entryOf({...state, frame, sizeBefore, ...monitorOf({...state, frame}, monitors, places[key])});
+    // A window on all workspaces (null) has none; a save that does not know it (undefined: only
+    // the opening size of a new window is followed) keeps the one remembered before.
+    const workspace = state.workspace === undefined ? places[key]?.workspace : state.workspace;
+    result[key] = entryOf({...state, frame, sizeBefore, workspace, ...monitorOf({...state, frame}, monitors, places[key])});
     return keepMostRecent(result);
 }
 
@@ -305,12 +319,20 @@ function nearestMonitorIndex(monitors, frame) {
  *   free: the remembered frame, moved back inside and shrunk to fit the work area (without any
  *   monitor it is returned as it is); tile: the Tile's rectangle in the work area, the work
  *   area itself (for the anchoring rule), the index of the monitor and the size to give back
- *   when the window is dragged out, null if none is known; maximized: the index of the monitor in `monitors`
+ *   when the window is dragged out, null if none is known; maximized: the index of the monitor in `monitors`.
+ *   Each also has `workspace`, the number of the workspace to put the window on, if one is remembered.
  */
 export function placementFor(places, key, monitors) {
     const entry = places[key];
     if (!entry)
         return null;
+    const placement = placementOnMonitor(entry, monitors);
+    if (isWorkspace(entry.workspace))
+        placement.workspace = entry.workspace;
+    return placement;
+}
+
+function placementOnMonitor(entry, monitors) {
     const frame = copyFrame(entry.frame);
     if (monitors.length === 0)
         return {kind: 'free', rect: frame};

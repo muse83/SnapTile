@@ -5,10 +5,10 @@ set -u
 SHELL_LOG=/tmp/smoke-shell.log
 FAILS=0
 
-# Maximum runtime of the whole run in seconds (see CLAUDE.md): 231 now, one more for every new
+# Maximum runtime of the whole run in seconds (see CLAUDE.md): 234 now, one more for every new
 # check. The run fails when it takes longer. A single check has no limit of its own; each one
 # prints how long it took since the check before it, so slow spots can be found and sped up.
-MAX_RUNTIME=231
+MAX_RUNTIME=234
 START=$(date +%s.%N)
 LAST=$START
 took() { local now; now=$(date +%s.%N); TOOK=$(awk -v a="$now" -v b="$LAST" 'BEGIN { printf "%.1f", a - b }'); LAST=$now; }
@@ -62,6 +62,9 @@ start_shell() { # start_shell <log file> <virtual monitor size>...
     done
 }
 
+# Fixed workspaces, as the run was made with; the dev containers keep settings between runs, so
+# it is set here instead of trusting what a container holds. The workspace part turns on dynamic ones.
+gsettings set org.gnome.mutter dynamic-workspaces false
 start_shell "$SHELL_LOG" 1280x720
 
 echo "GNOME Shell $(gnome-shell --version | sed 's/GNOME Shell //')"
@@ -962,6 +965,40 @@ ev "$DISABLE" >/dev/null
 check "disabling saves the open tiled window with its Tile and earlier size" '"org.snaptile.MemB=free 5,40,300,200 -;org.snaptile.MemA=left 0,32,640,688 520x360"' "$KINDS"
 ev "$ENABLE" >/dev/null
 stop_apps
+
+echo "  Window memory: the workspace (ADR 0019)"
+WS='global.workspace_manager'
+on_ws() { # on_ws <number from 0>: shows that workspace and waits until it is the active one
+    ev "$WS.get_workspace_by_index($1).activate(global.get_current_time()), 1" >/dev/null
+    for _ in $(seq 20); do [ "$(ev "$WS.get_active_workspace_index()")" = "$1" ] && return; sleep 0.1; done
+}
+# Workspaces as GNOME makes them by default and the maintainer's desktop has: one more appears
+# once the last one holds a window. Only here: the rest of the run was made with fixed workspaces.
+gsettings set org.gnome.mutter dynamic-workspaces true
+reset_places
+# With dynamic workspaces a second one is there only while the first one holds a window.
+start_app keep PROBE_APP_ID=org.snaptile.Keep
+on_ws 1
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+place_window mem-a 200 120 520 360
+close_window mem-a
+check "closing a window on workspace 2 remembers that workspace" 1 "JSON.parse($MEM.get_string('places'))['org.snaptile.MemA'].workspace"
+on_ws 0
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+MEM_A_SPOTS="JSON.stringify($(titled mem-a).map(w => w.get_workspace()?.index() ?? null)) + ' ' + $WS.get_active_workspace_index()"
+check "opened from workspace 1, the window goes to its place on workspace 2, which is shown" '"[1] 1 [200,120,520,360]"' "$MEM_A_SPOTS + ' ' + $(frame_of mem-a)"
+# A further window of the application, opened on workspace 1 while the first one is on workspace 2,
+# where GNOME hides it: it stays where the user opened it, and so does the view. (A second start
+# of the same application id opens the window in the running process, with its title.)
+on_ws 0
+env PROBE_TITLE=mem-a PROBE_APP_ID=org.snaptile.MemA WAYLAND_DISPLAY=wayland-0 python3 "$(dirname "$0")/probe-window.py" >/tmp/smoke-memory-mem-a-again.log 2>&1 &
+MEM_PIDS+=($!)
+await_true "$(titled mem-a).length === 2"
+await_settled mem-a
+check "a window of an application open on another workspace opens on the workspace the user is on" '"[1,0] 0"' "$MEM_A_SPOTS"
+stop_apps
+on_ws 0
+gsettings set org.gnome.mutter dynamic-workspaces false
 
 echo "  Window memory: the switch and the clear button in the Extensions manager"
 # The real preferences window is opened in the test shell and driven like a user would: a click

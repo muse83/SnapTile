@@ -220,16 +220,18 @@ export class WindowMemory {
         if (key === null)
             return null;
         const tiled = this._tiledWindows.get(window.get_id());
+        const workspace = workspaceOf(window);
         if (window.is_maximized()) {
             return {key, state: {
                 frame: plainRect(window.get_frame_rect()),
                 maximized: true,
                 sizeBefore: tiled?.sizeBefore,
+                workspace,
             }};
         }
         if (tiled)
-            return {key, state: {frame: tiled.frame, tile: tiled.tile, sizeBefore: tiled.sizeBefore}};
-        return {key, state: {frame: plainRect(window.get_frame_rect())}};
+            return {key, state: {frame: tiled.frame, tile: tiled.tile, sizeBefore: tiled.sizeBefore, workspace}};
+        return {key, state: {frame: plainRect(window.get_frame_rect()), workspace}};
     }
 
     /**
@@ -359,6 +361,11 @@ export class WindowMemory {
         const siblings = this._openWindowsOf(window, key);
         const isSecond = siblings.length > 0;
         const placement = this._placementOf(window, key, siblings);
+        // Only the application's first window is sent to the remembered workspace. A window of it
+        // on another workspace (GNOME hides those, so they are no sibling above) or minimised means
+        // this one is a further window: it stays where the user opened it (ADR 0019).
+        if (placement && this._hasOtherWindow(window, key))
+            delete placement.workspace;
         this._rememberOpeningSize(window, key);
         if (placement === null)
             return;
@@ -472,6 +479,8 @@ export class WindowMemory {
      * and must not become "the size before tiling".
      */
     _put(window, placement) {
+        if (placement.workspace !== undefined)
+            moveToWorkspace(window, placement.workspace);
         switch (placement.kind) {
         case 'free':
             this._freeMargin.place(window, placement.rect);
@@ -486,6 +495,12 @@ export class WindowMemory {
                 window.maximize();
             break;
         }
+    }
+
+    /** Whether the application has another window that is not closing, shown or not. */
+    _hasOtherWindow(window, key) {
+        return [...this._windows.keys()].some(other =>
+            other !== window && appKeyOf(factsOf(other)) === key);
     }
 
     /**
@@ -506,6 +521,34 @@ export class WindowMemory {
         };
         return others.sort((a, b) => rank(a) - rank(b));
     }
+}
+
+/**
+ * The number of the workspace the window is on, or null if it is on all of them (with GNOME's
+ * default, every window on a monitor other than the primary one).
+ */
+function workspaceOf(window) {
+    if (window.is_on_all_workspaces())
+        return null;
+    return window.get_workspace()?.index() ?? null;
+}
+
+/**
+ * Puts a new window on its remembered workspace and shows that workspace, so the user sees the
+ * window they just opened (ADR 0019). A workspace that is not there (after a restart GNOME has
+ * only made as many as hold windows) is the last one there is: with dynamic workspaces that is the
+ * empty one GNOME keeps at the end, so the window still opens on a workspace of its own.
+ */
+function moveToWorkspace(window, wanted) {
+    const manager = global.workspace_manager;
+    if (window.is_on_all_workspaces())
+        return;
+    const index = Math.min(wanted, manager.n_workspaces - 1);
+    if (workspaceOf(window) !== index)
+        window.change_workspace_by_index(index, false);
+    const workspace = manager.get_workspace_by_index(index);
+    if (manager.get_active_workspace() !== workspace)
+        workspace.activate_with_focus(window, global.get_current_time());
 }
 
 /** What the shell knows about a window, in the plain form rememberedPlaces.js asks for. */
