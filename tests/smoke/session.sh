@@ -983,6 +983,12 @@ prefs_key() { # prefs_key <keysym>: back to the preferences window first (openin
     sleep 0.3
     press_key "$1"
 }
+# The preferences window is a process of its own: what it writes to the settings reaches the shell
+# a moment later, longer when the machine is busy. So a check of a setting the window changed
+# waits for that value first.
+await_setting() { # await_setting <js> <value>: until the expression has that value (at most 8 s)
+    for _ in $(seq 80); do [ "$(ev "$1")" = "$2" ] && return; sleep 0.1; done
+}
 SPACE=0x20
 TAB=0xff09
 ESCAPE=0xff1b
@@ -1012,6 +1018,7 @@ choose_clear_and_close() { await_dialog open; press_key $TAB; press_key $TAB; pr
 PREFS_SHADE=$(dialog_shade) # no dialog shown yet
 set_places "$MEM_A"
 prefs_key $SPACE
+await_setting "$MEM.get_boolean('enabled')" false
 check "the switch turns off" false "$MEM.get_boolean('enabled')"
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "switched off: a window is not placed" '"[440,226,400,300]"' "$(frame_of mem-a)"
@@ -1023,6 +1030,7 @@ check "switched off: closing a window changes nothing stored" '"org.snaptile.Mem
 stop_apps
 
 prefs_key $SPACE
+await_setting "$MEM.get_boolean('enabled')" true
 check "the switch turns on again" true "$MEM.get_boolean('enabled')"
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "switched on again: the earlier place is back" '"[120,90,520,360]"' "$(frame_of mem-a)"
@@ -1065,8 +1073,10 @@ check "clear and close all windows empties the stored data and closes the window
 stop_apps
 check "the switch for the shortcuts of the thirds is on in a fresh install" true "$MEM.get_boolean('thirds-shortcuts')"
 prefs_key $TAB; press_key $TAB; press_key $SPACE # the focus is on the clear row: one Tab into its button, one on to the switch for the thirds
+await_setting "$MEM.get_boolean('thirds-shortcuts')" false
 check "the preferences switch turns the shortcuts of the thirds off" false "$MEM.get_boolean('thirds-shortcuts')"
 press_key $SPACE
+await_setting "$MEM.get_boolean('thirds-shortcuts')" true
 check "the preferences switch turns them on again" true "$MEM.get_boolean('thirds-shortcuts')"
 # kill, not delete: closing asks the window first, and Mutter's warning about that ping names
 # the window ("SnapTile"), which the shell log check below would take for an error of ours.
