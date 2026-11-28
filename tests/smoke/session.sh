@@ -986,12 +986,30 @@ prefs_key() { # prefs_key <keysym>: back to the preferences window first (openin
 SPACE=0x20
 TAB=0xff09
 ESCAPE=0xff1b
+# A dialog of the preferences window is drawn inside it, so the shell sees no window for it. While
+# one is shown the window behind it is dimmed; libadwaita 1.10 (GNOME 51) fades it in and out, and
+# keys sent during the fade miss the dialog. So wait for the dimming instead of a pause: the
+# shade of a point of the window's background beside the dialog, read from a screenshot.
+dialog_shade() { take_shot /tmp/smoke-dialog.png >/dev/null; python3 "$(dirname "$0")/pixels.py" /tmp/smoke-dialog.png 470 600 | cut -d' ' -f1; }
+await_dialog() { # await_dialog open|closed: until the dimming is complete or gone (at most about 8 s)
+    local shade previous=""
+    for _ in $(seq 15); do
+        shade=$(dialog_shade)
+        if [ "$1" = closed ]; then
+            [ "$shade" = "$PREFS_SHADE" ] && return
+        elif [ "$shade" -lt $((PREFS_SHADE - 20)) ] && [ "$shade" = "$previous" ]; then
+            return
+        fi
+        previous=$shade
+    done
+}
 # The dialog has three answers and a narrow window shows them one above the other, "Clear and
 # close all windows" first, "Clear" second, "Cancel" last, which is also the Tab order. The focus
 # starts on Cancel and the first Tab leaves the dialog's buttons, so Clear is three Tabs away.
-confirm_clear() { press_key $TAB; press_key $TAB; press_key $TAB; press_key $SPACE; }
-choose_clear_and_close() { press_key $TAB; press_key $TAB; press_key $SPACE; } # also the way to "Close all windows" in the second dialog
+confirm_clear() { await_dialog open; press_key $TAB; press_key $TAB; press_key $TAB; press_key $SPACE; await_dialog closed; }
+choose_clear_and_close() { await_dialog open; press_key $TAB; press_key $TAB; press_key $SPACE; } # also the way to "Close all windows" in the second dialog
 
+PREFS_SHADE=$(dialog_shade) # no dialog shown yet
 set_places "$MEM_A"
 prefs_key $SPACE
 check "the switch turns off" false "$MEM.get_boolean('enabled')"
@@ -1012,8 +1030,10 @@ place_window mem-a 200 120 500 350
 # Another application's place is stored behind the extension's back, which it must follow.
 store_places '{"org.snaptile.MemB": {frame: {x: 5, y: 40, width: 300, height: 200}}, "org.snaptile.MemA": {frame: {x: 120, y: 90, width: 520, height: 360}}}'
 prefs_key $TAB; press_key $SPACE
+await_dialog open
 check "the clear button removes nothing before it is confirmed" '"org.snaptile.MemB=5,40,300,200;org.snaptile.MemA=120,90,520,360"' "$PLACES"
 press_key $ESCAPE
+await_dialog closed
 check "cancelling the confirmation removes nothing" '"org.snaptile.MemB=5,40,300,200;org.snaptile.MemA=120,90,520,360"' "$PLACES"
 prefs_key $SPACE # the clear button still has the focus
 confirm_clear
