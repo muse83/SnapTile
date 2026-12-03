@@ -50,7 +50,7 @@ Log out and back in (Wayland), then enable SnapTile in the Extensions app.
 - `tests/smoke/run.sh` starts a headless GNOME Shell 50 and 51 in Docker and checks the
   extension. `SMOKE_ZIP=dist/snaptile@muse83.shell-extension.zip tests/smoke/run.sh` tests the
   release zip instead of `src/`.
-- Terms are defined in [CONTEXT.md](CONTEXT.md); decisions are recorded in
+- Terms are defined in [GLOSSARY.md](GLOSSARY.md); decisions are recorded in
   [docs/adr/](docs/adr/).
 
 ## Licence

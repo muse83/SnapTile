@@ -7,7 +7,7 @@ Tile either at a size far too small or at the size of the Tile.
 ## Problem
 
 A window leaving a Tile should get back the size the application's windows normally have (the
-Free size, see CONTEXT.md). It did not, for three reasons:
+Free size, see GLOSSARY.md). It did not, for three reasons:
 
 - The size from before tiling lived only in the shared record of tiled windows (ADR 0008),
   which is empty after SnapTile starts. A window that sat in a Tile at that moment (extension

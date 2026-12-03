@@ -11,7 +11,7 @@ _Avoid_: Gtile (name already taken by another GNOME extension)
 
 **Window memory**:
 Remembering where an application's window was when it was last closed so a new window
-reappears the same way: size and position, or the Tile, or maximised. One place per
+reappears the same way: size and position, or the Tile, or maximised, on the same workspace. One place per
 application; the window last moved, resized or closed counts. Has a switch and a clear button
 in the Extensions manager. Dialogs are never part of it.
 
@@ -29,7 +29,8 @@ about 1 cm right and down from the most recently used open window.
 
 **Remembered place**:
 What Window memory keeps for one application: size and position of a free window, or the Tile
-and the size from before tiling for a tiled one, or the maximised flag, plus the monitor.
+and the size from before tiling for a tiled one, or the maximised flag, plus the monitor and the
+workspace (ADR 0019).
 _Avoid_: Layout, profile
 
 **Tile**:
@@ -51,17 +52,19 @@ _Avoid_: Hot corner (a different GNOME feature)
 
 **Window look**:
 How SnapTile makes every window appear, tiled or floating: all four corners rounded to the
-same radius (2 mm), no shadow, and for a tiled window a margin (0.83 mm) around it. The corners
-and the missing shadow are purely visual and never change where a window can be placed, so
-floating windows can still overlap, touch or sit anywhere (they have no margin, see ADR 0017).
+same radius (2 mm), no shadow, and a margin (0.83 mm) around it. The corners and the missing
+shadow are purely visual. Floating windows can still overlap each other or sit partly off the
+screen; they keep the margin only to the screen edges (ADR 0018).
 Applies to every application window and dialog. Not to menus, tooltips or the
 GNOME interface, and not to full-screen windows (those that also hide the dock and top bar).
 
 **Window margin**:
-The 0.83 mm of empty space around a tiled window, part of the Window look. It is real: the
+The 0.83 mm of empty space around a window, part of the Window look. It is real: a tiled
 window is made smaller than its Tile by the margin on every side, so the application lays its
 content out inside the visible window and nothing is hidden. Two tiled windows next to each
-other are therefore 1.66 mm apart. Floating windows have none.
+other are therefore 1.66 mm apart. A floating window keeps it to every edge of the screen, top
+bar and dock it is inside of (ADR 0018), but not to other floating windows. Maximised windows
+have none.
 
 **Merged thirds**:
 Two neighbouring thirds combined into one two-thirds Tile by dragging the pointer along the
