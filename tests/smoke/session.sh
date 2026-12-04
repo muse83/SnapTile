@@ -5,10 +5,10 @@ set -u
 SHELL_LOG=/tmp/smoke-shell.log
 FAILS=0
 
-# Maximum runtime of the whole run in seconds (see CLAUDE.md): 235 now, one more for every new
+# Maximum runtime of the whole run in seconds (see CLAUDE.md): 242 now, one more for every new
 # check. The run fails when it takes longer. A single check has no limit of its own; each one
 # prints how long it took since the check before it, so slow spots can be found and sped up.
-MAX_RUNTIME=235
+MAX_RUNTIME=242
 START=$(date +%s.%N)
 LAST=$START
 took() { local now; now=$(date +%s.%N); TOOK=$(awk -v a="$now" -v b="$LAST" 'BEGIN { printf "%.1f", a - b }'); LAST=$now; }
@@ -985,38 +985,82 @@ check "disabling does not save the open tiled window" '"org.snaptile.MemB=free 5
 ev "$ENABLE" >/dev/null
 stop_apps
 
-echo "  Window memory: the workspace (ADR 0019)"
+echo "  Window memory: workspaces, same on all of them or per workspace (ADR 0021)"
 WS='global.workspace_manager'
 on_ws() { # on_ws <number from 0>: shows that workspace and waits until it is the active one
     ev "$WS.get_workspace_by_index($1).activate(global.get_current_time()), 1" >/dev/null
     for _ in $(seq 20); do [ "$(ev "$WS.get_active_workspace_index()")" = "$1" ] && return; sleep 0.1; done
 }
+open_again() { # open_again <title> <application id>: one more window of the running probe of that application (it opens it with its title)
+    local count
+    count=$(ev "$(titled "$1").length")
+    env PROBE_TITLE="$1" PROBE_APP_ID="$2" WAYLAND_DISPLAY=wayland-0 python3 "$(dirname "$0")/probe-window.py" >"/tmp/smoke-memory-$1-again.log" 2>&1 &
+    MEM_PIDS+=($!)
+    await_true "$(titled "$1").length === $((count + 1))"
+    await_settled "$1"
+}
+on_ws_frame() { echo "JSON.stringify($(titled "$1").filter(w => w.get_workspace()?.index() === $2).map(w => { const r = w.get_frame_rect(); return [r.x, r.y, r.width, r.height]; })[0] ?? null)"; } # on_ws_frame <title> <workspace>: JS for the frame of that window on that workspace
+# Every place of MemA as "<workspace>:<frame>", the one saved last first.
+MEM_A_PLACES="(e => [e, ...(e.otherWorkspaces ?? [])].map(p => ('workspace' in p ? p.workspace ?? 'all' : 0) + ':' + Object.values(p.frame)).join(';'))(JSON.parse($MEM.get_string('places'))['org.snaptile.MemA'])"
 # Workspaces as GNOME makes them by default and the maintainer's desktop has: one more appears
 # once the last one holds a window. Only here: the rest of the run was made with fixed workspaces.
 gsettings set org.gnome.mutter dynamic-workspaces true
+ev "$MEM.set_boolean('per-workspace', false), 1" >/dev/null
+check "the setting \"per workspace\" is off by default" false "$MEM.get_default_value('per-workspace').unpack()"
 reset_places
 # With dynamic workspaces a second one is there only while the first one holds a window.
 start_app keep PROBE_APP_ID=org.snaptile.Keep
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 place_window mem-a 200 120 520 360
 ev "$(titled mem-a)[0].change_workspace_by_index(1, false), 1" >/dev/null # the user moves it to workspace 2
-check "moving a window to another workspace is saved at once" 1 "JSON.parse($MEM.get_string('places'))['org.snaptile.MemA'].workspace"
+# Its opening size (ADR 0015) followed it to that frame on workspace 1 before.
+check "moving a window to another workspace is saved at once, with that workspace" '"1:200,120,520,360;0:200,120,520,360"' "$MEM_A_PLACES"
 close_window mem-a
 on_ws 0
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
-MEM_A_SPOTS="JSON.stringify($(titled mem-a).map(w => w.get_workspace()?.index() ?? null)) + ' ' + $WS.get_active_workspace_index()"
-check "opened from workspace 1, the window goes to its place on workspace 2, which is shown" '"[1] 1 [200,120,520,360]"' "$MEM_A_SPOTS + ' ' + $(frame_of mem-a)"
+MEM_A_SPOTS="JSON.stringify($(titled mem-a).map(w => w.get_workspace()?.index() ?? null).sort()) + ' ' + $WS.get_active_workspace_index()"
+check "same on all workspaces: a window opens on the workspace the user is on, at the place saved last on another one" '"[0] 0 [200,120,520,360]"' "$MEM_A_SPOTS + ' ' + $(frame_of mem-a)"
 # A further window of the application, opened on workspace 1 while the first one is on workspace 2,
-# where GNOME hides it: it stays where the user opened it, and so does the view. (A second start
-# of the same application id opens the window in the running process, with its title.)
+# where GNOME hides it: it is a second window, offset from the open one, and the view stays.
+ev "$(titled mem-a)[0].change_workspace_by_index(1, false), 1" >/dev/null
+open_again mem-a org.snaptile.MemA
+check "a window of the application on another workspace counts as open: the new one opens offset from it, where the user is" '"[0,1] 0 [238,158,520,360]"' "$MEM_A_SPOTS + ' ' + $(on_ws_frame mem-a 0)"
+close_window mem-a
+
+ev "$MEM.set_boolean('per-workspace', true), 1" >/dev/null
+reset_places
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+drag_title 690 290 -300 -100 # the user moves it on workspace 1 (GNOME opened it 50 px off the window "keep")
+on_ws 1
+open_again mem-a org.snaptile.MemA
+check "per workspace: on a workspace without a place the window is left to GNOME, a window on another workspace does not count" '"[440,226,400,300]"' "$(on_ws_frame mem-a 1)"
+drag_title 640 240 300 100 # the user moves it on workspace 2
+check "per workspace: each workspace keeps the place saved on it" '"1:740,326,400,300;0:190,176,400,300"' "$MEM_A_PLACES"
+close_window mem-a
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+check "per workspace: opened on workspace 2, the window gets the place of workspace 2" '"[740,326,400,300]"' "$(frame_of mem-a)"
+close_window mem-a
 on_ws 0
-env PROBE_TITLE=mem-a PROBE_APP_ID=org.snaptile.MemA WAYLAND_DISPLAY=wayland-0 python3 "$(dirname "$0")/probe-window.py" >/tmp/smoke-memory-mem-a-again.log 2>&1 &
-MEM_PIDS+=($!)
-await_true "$(titled mem-a).length === 2"
-await_settled mem-a
-check "a window of an application open on another workspace opens on the workspace the user is on" '"[1,0] 0"' "$MEM_A_SPOTS"
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+check "per workspace: opened on workspace 1, the window gets the place of workspace 1" '"[190,176,400,300]"' "$(frame_of mem-a)"
+close_window mem-a
+
+# GNOME removes an emptied workspace in between and renumbers the later ones: no change by the
+# user, so the places stay at their numbers (ADR 0021). Workspace 2 is emptied, 3 becomes 2.
+start_app fill-b PROBE_APP_ID=org.snaptile.MemB
+ev "$(titled fill-b)[0].change_workspace_by_index(1, false), 1" >/dev/null
+start_app fill-c PROBE_APP_ID=org.snaptile.MemC
+ev "$(titled fill-c)[0].change_workspace_by_index(2, false), 1" >/dev/null
+await_true "$WS.n_workspaces === 4"
+BEFORE=$(ev "$MEM_A_PLACES")
+close_window fill-b
+await_true "$WS.n_workspaces === 3"
+on_ws 1
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+check "after GNOME removed a workspace, the places stay at their numbers: the window gets the place saved for workspace 2" "${BEFORE%\"} [740,326,400,300]\"" "$MEM_A_PLACES + ' ' + $(frame_of mem-a)"
 stop_apps
 on_ws 0
+ev "$MEM.set_boolean('per-workspace', false), 1" >/dev/null
 gsettings set org.gnome.mutter dynamic-workspaces false
 
 echo "  Window memory: the switch and the clear button in the Extensions manager"
@@ -1131,7 +1175,12 @@ for _ in $(seq 15); do [ "$(ev "$(titled mem-a).length")" = 0 ] && break; sleep 
 check "clear and close all windows empties the stored data and closes the window, the preferences window stays" '"0 1  false"' "$(titled mem-a).length + ' ' + $(titled SnapTile).length + ' ' + $PLACES + ' ' + $MEM.get_boolean('close-all-windows')"
 stop_apps
 check "the switch for the shortcuts of the thirds is on in a fresh install" true "$MEM.get_boolean('thirds-shortcuts')"
-prefs_key $TAB; press_key $TAB; press_key $SPACE # the focus is on the clear row: one Tab into its button, one on to the switch for the thirds
+prefs_key $TAB; press_key $TAB; press_key $SPACE # the focus is on the clear row: one Tab into its button, one on to the switch "per workspace"
+await_setting "$MEM.get_boolean('per-workspace')" true
+check "the preferences switch turns \"per workspace\" on" true "$MEM.get_boolean('per-workspace')"
+press_key $SPACE
+await_setting "$MEM.get_boolean('per-workspace')" false
+press_key $TAB; press_key $SPACE # on to the switch for the thirds
 await_setting "$MEM.get_boolean('thirds-shortcuts')" false
 check "the preferences switch turns the shortcuts of the thirds off" false "$MEM.get_boolean('thirds-shortcuts')"
 press_key $SPACE

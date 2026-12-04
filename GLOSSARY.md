@@ -11,8 +11,11 @@ _Avoid_: Gtile (name already taken by another GNOME extension)
 
 **Window memory**:
 Remembering where the user last put an application's window so a new window reappears the
-same way: size and position, or the Tile, or maximised, on the same workspace. One place per
-application; the window last changed by the user counts. Saved only when the user changes a
+same way: size and position, or the Tile, or maximised. A place is always saved with its
+workspace, one per application and workspace. A setting chooses which one a new window gets:
+the one saved last on any workspace ("same on all workspaces", the default), or the one of its
+own workspace ("per workspace"; a workspace without one gets nothing). A window always opens on
+the workspace the user is on (ADR 0021). Saved only when the user changes a
 window (moves, resizes, tiles, maximises it or moves it to another workspace), never when it
 closes or SnapTile is switched off (ADR 0020). Has a switch and a clear button in the
 Extensions manager. Dialogs are never part of it.
@@ -20,19 +23,21 @@ Extensions manager. Dialogs are never part of it.
 **Free size**:
 The size an application's window has when it is in no Tile and not maximised. Starts as the
 size its first window opens with and is replaced only when the user resizes a free window (see
-ADR 0016). Kept per application and given back to a window that leaves a Tile. Never taken from
+ADR 0016). Kept per application (per application and workspace with the setting "per workspace") and given back to a window that leaves a Tile. Never taken from
 the size of a Tile.
 _Avoid_: Default size, normal size, minimum size
 
 **Second window**:
-A new window of an application that already has an open window. It does not use the Remembered
+A new window of an application that already has an open window. Per workspace only windows on
+the same workspace count. It does not use the Remembered
 place's position: it opens free (never in a Tile, never maximised) with the remembered free size,
 about 1 cm right and down from the most recently used open window.
 
 **Remembered place**:
-What Window memory keeps for one application: size and position of a free window, or the Tile
-and the size from before tiling for a tiled one, or the maximised flag, plus the monitor and the
-workspace (ADR 0019).
+What Window memory keeps for one application on one workspace: size and position of a free
+window, or the Tile and the size from before tiling for a tiled one, or the maximised flag, plus
+the monitor and the workspace number ("all" for a window on all workspaces, which counts on
+every workspace). Numbers are not changed when GNOME removes a workspace (ADR 0021).
 _Avoid_: Layout, profile
 
 **Tile**:

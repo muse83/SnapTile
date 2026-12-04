@@ -6,6 +6,11 @@
       <summary>Remember and place windows</summary>
       <description>Whether SnapTile remembers where application windows were and puts new windows there. Off: nothing is remembered or placed, and what is stored stays until it is cleared.</description>
     </key>
+    <key name="per-workspace" type="b">
+      <default>false</default>
+      <summary>Remember per workspace</summary>
+      <description>Off: a new window gets the place its application was last given on any workspace. On: every workspace has its own place per application, and a window opened on a workspace without one is left to GNOME. Places are always saved with their workspace, so switching changes only which one is used. A window always opens on the workspace the user is on.</description>
+    </key>
     <key name="places" type="s">
       <default>'{}'</default>
       <summary>Remembered places of application windows</summary>

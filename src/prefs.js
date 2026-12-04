@@ -7,9 +7,9 @@ import Gio from 'gi://Gio';
 import {ExtensionPreferences} from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
 /**
- * The preferences window (ADR 0007): the one switch and the one button that window memory has
- * (it asks to confirm first and can close all windows as well), and the switch for the keyboard
- * shortcuts of the thirds (ADR 0014).
+ * The preferences window (ADR 0007): the switch and the button that window memory has (it asks
+ * to confirm first and can close all windows as well), the switch "per workspace" (ADR 0021),
+ * and the switch for the keyboard shortcuts of the thirds (ADR 0014).
  * The window runs in its own process; the running extension notices a cleared memory through
  * the settings it shares with this window.
  */
@@ -86,9 +86,19 @@ export default class SnapTilePreferences extends ExtensionPreferences {
         });
         clearRow.add_suffix(clear);
 
+        // After the clear row, so the keyboard order of the switch and the clear button stays.
+        const perWorkspace = new Adw.SwitchRow({
+            title: 'Remember per workspace',
+            subtitle: 'Off: a window opens where its application was last, on any workspace. ' +
+                'On: each workspace has its own place per application; on a workspace without one, ' +
+                'GNOME places the window. Windows always open on the workspace you are on.',
+        });
+        settings.bind('per-workspace', perWorkspace, 'active', Gio.SettingsBindFlags.DEFAULT);
+
         const group = new Adw.PreferencesGroup();
         group.add(remember);
         group.add(clearRow);
+        group.add(perWorkspace);
         const page = new Adw.PreferencesPage();
         page.add(group);
 

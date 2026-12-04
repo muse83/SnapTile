@@ -17,7 +17,8 @@ const RESIZE_OPS = new Set(Object.entries(Meta.GrabOp)
     .filter(([name]) => name.includes('RESIZING')).map(([, op]) => op));
 
 /**
- * Window memory (ADR 0007, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0015, ADR 0016, ADR 0020):
+ * Window memory (ADR 0007, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0015, ADR 0016, ADR 0020,
+ * ADR 0021):
  * remembers the place of an application's window each time the user changes the window (ends a
  * move or resize, maximises or un-maximises it, snaps it with a Third shortcut or into a GNOME
  * half, moves it to another workspace), never when it closes or the extension is disabled, and
@@ -27,6 +28,10 @@ const RESIZE_OPS = new Set(Object.entries(Meta.GrabOp)
  * free and offset from the open window (placementForSecondWindow). The decisions live
  * in rememberedPlaces.js; this class connects them to the windows and to the settings. It
  * creates only signal connections, which destroy() removes; there is no timer.
+ *
+ * A place is always saved with the workspace the window is on; the switch "per-workspace" only
+ * chooses which place a new window reads: the one saved last, or the one of its workspace (ADR
+ * 0021). A window always opens on the workspace the user is on.
  *
  * The switch "enabled" in the settings turns remembering and placing off without touching what
  * is stored. The preferences window clears the memory by resetting "places"; the copy kept
@@ -130,7 +135,7 @@ export class WindowMemory {
      */
     _defaultSizeOf(window) {
         const key = this._isMemoryOn() ? appKeyOf(factsOf(window)) : null;
-        return key === null ? null : freeSizeFor(this._places, key);
+        return key === null ? null : freeSizeFor(this._places, key, this._readFor(window));
     }
 
     /**
@@ -146,6 +151,20 @@ export class WindowMemory {
     /** The switch of the preferences window: whether windows are remembered and placed. */
     _isMemoryOn() {
         return this._settings.get_boolean('enabled');
+    }
+
+    /** The switch "per workspace" of the preferences window (ADR 0021). */
+    _isPerWorkspace() {
+        return this._settings.get_boolean('per-workspace');
+    }
+
+    /**
+     * The workspace whose place the window reads (rememberedPlaces.js): per workspace the one it
+     * is on, for a window on all workspaces the one the user is on (Mutter names that one); else
+     * none, so the place saved last counts.
+     */
+    _readFor(window) {
+        return this._isPerWorkspace() ? window.get_workspace()?.index() ?? 0 : undefined;
     }
 
     /**
@@ -338,8 +357,9 @@ export class WindowMemory {
             return;
         if (resized)
             found.state.resized = true;
-        this._whenMonitorsKnown(() =>
-            this._store(rememberWindow(this._places, found.key, found.state, this._monitors())));
+        const readFor = this._readFor(window);
+        this._whenMonitorsKnown(() => this._store(
+            rememberWindow(this._places, found.key, found.state, this._monitors(), readFor)));
     }
 
     /** Runs the save now, or as soon as Mutter has told the monitors' names if it has not yet. */
@@ -394,11 +414,6 @@ export class WindowMemory {
         const siblings = this._openWindowsOf(window, key);
         const isSecond = siblings.length > 0;
         const placement = this._placementOf(window, key, siblings);
-        // Only the application's first window is sent to the remembered workspace. A window of it
-        // on another workspace (GNOME hides those, so they are no sibling above) or minimised means
-        // this one is a further window: it stays where the user opened it (ADR 0019).
-        if (placement && this._hasOtherWindow(window, key))
-            delete placement.workspace;
         this._rememberOpeningSize(window, key);
         if (placement === null)
             return;
@@ -440,7 +455,7 @@ export class WindowMemory {
      */
     _rememberOpeningSize(window, key) {
         if (isMaximizedOrHalf(window) || window.is_fullscreen() ||
-            freeSizeFor(this._places, key) !== null)
+            freeSizeFor(this._places, key, this._readFor(window)) !== null)
             return;
         const entry = this._windows.get(window);
         this._storeOpeningSize(window, key);
@@ -465,7 +480,8 @@ export class WindowMemory {
         const frame = plainRect(window.get_frame_rect());
         entry.openingSize = {width: frame.width, height: frame.height};
         const remember = () => {
-            const places = rememberInitialSize(this._places, key, frame, this._monitors(), entry.openingEntry);
+            const places = rememberInitialSize(this._places, key, frame, this._monitors(), entry.openingEntry,
+                {workspace: workspaceOf(window), readFor: this._readFor(window)});
             if (places === this._places) { // another window or the user was first
                 this._stopFollowingOpeningSize(window);
                 return;
@@ -508,15 +524,16 @@ export class WindowMemory {
      */
     _placementOf(window, key, siblings) {
         const monitors = this._monitors();
+        const workspace = this._readFor(window);
         if (siblings.length === 0)
-            return placementFor(this._places, key, monitors);
+            return placementFor(this._places, key, monitors, workspace);
 
         const {width, height} = window.get_frame_rect();
         return placementForSecondWindow(this._places, key, {
             defaultSize: {width, height},
             siblings: siblings.map(other => plainRect(other.get_frame_rect())),
             monitors,
-        });
+        }, workspace);
     }
 
     /**
@@ -525,8 +542,6 @@ export class WindowMemory {
      * and must not become "the size before tiling".
      */
     _put(window, placement) {
-        if (placement.workspace !== undefined)
-            moveToWorkspace(window, placement.workspace);
         switch (placement.kind) {
         case 'free':
             this._freeMargin.place(window, placement.rect);
@@ -543,23 +558,20 @@ export class WindowMemory {
         }
     }
 
-    /** Whether the application has another window that is not closing, shown or not. */
-    _hasOtherWindow(window, key) {
-        return [...this._windows.keys()].some(other =>
-            other !== window && appKeyOf(factsOf(other)) === key);
-    }
-
     /**
-     * The application's other windows that are shown and not closing, the most recently used
-     * first. A window that is only being created, or is fading out, does not count: two
-     * windows opened together must not both be taken for the first, and a window opened right
-     * after one was closed is the first.
+     * The application's other open windows, the most recently used first: shown once, not
+     * minimised and not closing, also on another workspace, where GNOME hides them (ADR 0021). A
+     * window that is only being created, or is closing, does not count: two windows opened
+     * together must not both be taken for the first, and a window opened right after one was
+     * closed is the first. Per workspace only those on the window's workspace count (also those on
+     * all workspaces).
      */
     _openWindowsOf(window, key) {
-        const others = global.get_window_actors()
-            .filter(actor => actor.meta_window !== window && actor.mapped &&
-                this._windows.has(actor.meta_window) && appKeyOf(factsOf(actor.meta_window)) === key)
-            .map(actor => actor.meta_window);
+        const workspace = this._isPerWorkspace() ? window.get_workspace() : null;
+        const others = [...this._windows].filter(([other, entry]) => other !== window &&
+            !entry.arriving && !other.minimized && appKeyOf(factsOf(other)) === key &&
+            (workspace === null || other.located_on_workspace(workspace)))
+            .map(([other]) => other);
         const recentFirst = global.display.get_tab_list(Meta.TabList.NORMAL, null);
         const rank = other => {
             const index = recentFirst.indexOf(other);
@@ -571,30 +583,14 @@ export class WindowMemory {
 
 /**
  * The number of the workspace the window is on, or null if it is on all of them (with GNOME's
- * default, every window on a monitor other than the primary one).
+ * default, every window on a monitor other than the primary one). The number is GNOME's at that
+ * moment: when GNOME removes an empty workspace, the places saved for the later numbers stay at
+ * their numbers (ADR 0021).
  */
 function workspaceOf(window) {
     if (window.is_on_all_workspaces())
         return null;
     return window.get_workspace()?.index() ?? null;
-}
-
-/**
- * Puts a new window on its remembered workspace and shows that workspace, so the user sees the
- * window they just opened (ADR 0019). A workspace that is not there (after a restart GNOME has
- * only made as many as hold windows) is the last one there is: with dynamic workspaces that is the
- * empty one GNOME keeps at the end, so the window still opens on a workspace of its own.
- */
-function moveToWorkspace(window, wanted) {
-    const manager = global.workspace_manager;
-    if (window.is_on_all_workspaces())
-        return;
-    const index = Math.min(wanted, manager.n_workspaces - 1);
-    if (workspaceOf(window) !== index)
-        window.change_workspace_by_index(index, false);
-    const workspace = manager.get_workspace_by_index(index);
-    if (manager.get_active_workspace() !== workspace)
-        workspace.activate_with_focus(window, global.get_current_time());
 }
 
 /** What the shell knows about a window, in the plain form rememberedPlaces.js asks for. */

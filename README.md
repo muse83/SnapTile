@@ -18,7 +18,8 @@ frame shows where it will go, and on release the window snaps there.
   Other keys can be set with gsettings (`tile-left-third`, `tile-middle-third`,
   `tile-right-third`).
 - **Window memory**: an application's next window reopens where the last one was (size,
-  position, Tile or maximised, and the monitor). A second window opens slightly offset from the
+  position, Tile or maximised, and the monitor), on the workspace you are on. Optionally each
+  workspace keeps its own place per application. A second window opens slightly offset from the
   first. Dialogs are left alone. Switch it off, clear it, or clear it and close all windows in
   the extension's preferences (each asks first).
 - **Window look**: rounded corners and no shadow for tiled and floating windows alike, and a

@@ -848,42 +848,121 @@ test('the resized flag changes nothing for a tiled or maximised window', () => {
     assert.deepEqual(maximised.a.sizeBefore, {width: FRAME.width, height: FRAME.height});
 });
 
-// --- the workspace (issue: window memory does nothing on workspaces 2 and later) ---
+// --- workspaces: a place is always saved with its workspace; the setting only chooses which
+// place a new window reads (ADR 0021) ---
 
-test('a window is remembered with its workspace and placed back on it', () => {
+const ONE = [{id: 'A', workArea: WORK}];
+const ELSEWHERE = {x: 300, y: 200, width: 500, height: 400};
+
+test('a new window is never sent to another workspace: the placement names none', () => {
     const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
-    assert.equal(placementFor(places, 'app', [{id: 'A', workArea: WORK}]).workspace, 2);
+    assert.equal('workspace' in placementFor(places, 'app', ONE), false);
+    assert.equal('workspace' in placementFor(places, 'app', ONE, 2), false);
 });
 
-test('a save that does not know the workspace keeps the one remembered before', () => {
-    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
-    // The opening size an application gives its new window, followed before it was placed.
-    const later = rememberInitialSize(places, 'app', {...FRAME, width: 700}, [], {width: 800, height: 600});
-    assert.equal(later.app.workspace, 2);
-    assert.equal(rememberWindow(places, 'app', {frame: FRAME}).app.workspace, 2);
+test('a save on another workspace keeps the place of the first one: per workspace each reads its own', () => {
+    let places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0, resized: true});
+    places = rememberWindow(places, 'app', {frame: ELSEWHERE, workspace: 2, resized: true});
+    assert.deepEqual(placementFor(places, 'app', ONE, 0).rect, FRAME);
+    assert.deepEqual(placementFor(places, 'app', ONE, 2).rect, ELSEWHERE);
 });
 
-test('a stored workspace reads back; a corrupt one drops the entry', () => {
+test('same on all workspaces: the place saved last counts, whatever workspace it was on', () => {
+    let places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0, resized: true});
+    places = rememberWindow(places, 'app', {frame: ELSEWHERE, workspace: 2, resized: true});
+    assert.deepEqual(placementFor(places, 'app', ONE).rect, ELSEWHERE);
+});
+
+test('the places of other workspaces read back; a corrupt one is dropped, the rest kept', () => {
+    let places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0});
+    places = rememberWindow(places, 'app', {frame: LEFT_TILE, tile: 'left', workspace: 1});
+    places = rememberWindow(places, 'app', {frame: ELSEWHERE, workspace: null});
+    assert.deepEqual(parsePlaces(serialisePlaces(places)), places);
+
+    const stored = JSON.parse(serialisePlaces(places));
+    stored.app.otherWorkspaces.unshift({frame: {...FRAME, width: 0}, workspace: 3});
+    assert.deepEqual(parsePlaces(JSON.stringify(stored)), places);
+});
+
+test('places stored by earlier versions read as places of no workspace or of their own one', () => {
     const text = JSON.stringify({
-        good: {frame: FRAME, workspace: 3},
+        old: {frame: FRAME},
+        withWorkspace: {frame: FRAME, workspace: 3},
         negative: {frame: FRAME, workspace: -1},
         fraction: {frame: FRAME, workspace: 1.5},
         word: {frame: FRAME, workspace: 'two'},
     });
-    assert.deepEqual(parsePlaces(text), {good: {frame: FRAME, workspace: 3}});
+    assert.deepEqual(parsePlaces(text), {old: {frame: FRAME}, withWorkspace: {frame: FRAME, workspace: 3}});
 });
 
-test('a second window of an open application is not sent to the remembered workspace', () => {
-    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
-    const placement = placementForSecondWindow(places, 'app', {
-        defaultSize: {width: 400, height: 300}, siblings: [FRAME], monitors: [{workArea: WORK}],
-    });
-    assert.equal('workspace' in placement, false);
+test('per workspace: a workspace without a place of the application gets none, GNOME places the window', () => {
+    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0});
+    assert.equal(placementFor(places, 'app', ONE, 1), null);
+    assert.equal(freeSizeFor(places, 'app', 1), null);
 });
 
-test('a window on all workspaces leaves no workspace remembered', () => {
-    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 2});
-    const later = rememberWindow(places, 'app', {frame: FRAME, workspace: null});
-    assert.equal('workspace' in later.app, false);
-    assert.equal('workspace' in placementFor(later, 'app', [{id: 'A', workArea: WORK}]), false);
+test('per workspace: the place of a window on all workspaces counts on every workspace, until one saves its own', () => {
+    let places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0, resized: true});
+    places = rememberWindow(places, 'app', {frame: ELSEWHERE, workspace: null, resized: true});
+    assert.deepEqual(placementFor(places, 'app', ONE, 0).rect, ELSEWHERE);
+    assert.deepEqual(placementFor(places, 'app', ONE, 4).rect, ELSEWHERE);
+    places = rememberWindow(places, 'app', {frame: FRAME, workspace: 4, resized: true});
+    assert.deepEqual(placementFor(places, 'app', ONE, 4).rect, FRAME);
+    assert.deepEqual(placementFor(places, 'app', ONE, 1).rect, ELSEWHERE);
+});
+
+test('saving again on a workspace replaces its place, it is not kept twice', () => {
+    let places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0});
+    places = rememberWindow(places, 'app', {frame: ELSEWHERE, workspace: 2});
+    places = rememberWindow(places, 'app', {frame: LEFT_TILE, tile: 'left', workspace: 0});
+    assert.deepEqual(places.app.otherWorkspaces.map(place => place.workspace), [2]);
+});
+
+test('a move keeps the free size it reads: that of the workspace per workspace, else the one saved last', () => {
+    let places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0, resized: true}); // 800x600
+    places = rememberWindow(places, 'app', {frame: ELSEWHERE, workspace: 2, resized: true}); // 500x400
+    const moved = {x: 10, y: 50, width: 640, height: 480}; // not resized by the user
+    assert.deepEqual(rememberWindow(places, 'app', {frame: moved, workspace: 0}, [], 0).app.frame,
+        {x: 10, y: 50, width: 800, height: 600});
+    assert.deepEqual(rememberWindow(places, 'app', {frame: moved, workspace: 0}).app.frame,
+        {x: 10, y: 50, width: 500, height: 400});
+    assert.deepEqual(freeSizeFor(places, 'app', 0), {width: 800, height: 600});
+    assert.deepEqual(freeSizeFor(places, 'app'), {width: 500, height: 400});
+});
+
+test('per workspace: a second window gets the free size of its workspace', () => {
+    let places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0, resized: true});
+    places = rememberWindow(places, 'app', {frame: ELSEWHERE, workspace: 2, resized: true});
+    const context = {defaultSize: OWN, siblings: [OPEN], monitors: [PANEL]};
+    assert.deepEqual(placementForSecondWindow(places, 'app', context, 0).rect,
+        {x: 100 + OFFSET, y: 120 + OFFSET, width: 800, height: 600});
+    assert.deepEqual(placementForSecondWindow(places, 'app', context, 5).rect,
+        {x: 100 + OFFSET, y: 120 + OFFSET, ...OWN});
+});
+
+test('per workspace: the opening size is remembered for a workspace without a free size, the others keep theirs', () => {
+    const places = rememberWindow({}, 'app', {frame: FRAME, workspace: 0, resized: true});
+    const opened = rememberInitialSize(places, 'app', ELSEWHERE, [], null, {workspace: 2, readFor: 2});
+    assert.deepEqual(freeSizeFor(opened, 'app', 2), {width: 500, height: 400});
+    assert.deepEqual(freeSizeFor(opened, 'app', 0), {width: 800, height: 600});
+    // same on all workspaces: the application's free size is known, nothing changes
+    assert.equal(rememberInitialSize(places, 'app', ELSEWHERE, [], null, {workspace: 2}), places);
+});
+
+test('the opening size is saved with the workspace the window opened on', () => {
+    const places = rememberInitialSize({}, 'app', FRAME, [], null, {workspace: 3});
+    assert.equal(places.app.workspace, 3);
+});
+
+test('per workspace: places stored by earlier versions count as places of the first workspace', () => {
+    const places = parsePlaces(JSON.stringify({old: {frame: FRAME}}));
+    assert.deepEqual(placementFor(places, 'old', ONE, 0).rect, FRAME);
+    assert.equal(placementFor(places, 'old', ONE, 1), null);
+});
+
+test('the opening size completes a Tile without a size on its own workspace, it gives no place to another one', () => {
+    const tiled = rememberWindow({}, 'app', {frame: LEFT_TILE, tile: 'left', workspace: 0});
+    const opened = rememberInitialSize(tiled, 'app', FRAME, [], null, {workspace: 2});
+    assert.deepEqual(freeSizeFor(opened, 'app', 0), {width: FRAME.width, height: FRAME.height});
+    assert.equal(placementFor(opened, 'app', ONE, 2), null);
 });

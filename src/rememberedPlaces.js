@@ -22,8 +22,19 @@
 // Each of them may also hold `monitor`, the id of the monitor the window was on (see ADR 0012),
 // and a free window `offset`, {x, y}: its position relative to that monitor's work area. Both
 // are left out when the monitor had no id; the frame is then all that tells the monitor.
-// And `workspace`, the number of the workspace the window was on, counted from 0 (ADR 0019); left
-// out for a window that was on all workspaces (a state with `workspace: null`).
+// And `workspace`, the number of the workspace the window was on, counted from 0, or null for a
+// window on all workspaces. It is left out for the first workspace, 0, so places stored by
+// earlier versions, which have none, count as places of the first workspace.
+//
+// A place is always saved with its workspace, and an application keeps one per workspace (ADR
+// 0021): the entry is the place saved last, and `otherWorkspaces` holds, the most recent first,
+// the places it was last saved with on other workspaces (and the one of a window on all
+// workspaces), each of them an entry of its own without `otherWorkspaces`. Which of them a new
+// window gets is only decided when it is read: with the setting "same on all workspaces" the
+// one saved last, whatever workspace it was on; per workspace the most recent one of the
+// window's workspace or of a window on all workspaces (which was on that one too), or none.
+// Every function that reads takes `readFor`: the number of the workspace to read for, or
+// undefined (left out) for "same on all workspaces".
 
 import {TILES, pixelsPerCm, tileRect} from './tileDecision.js';
 
@@ -86,9 +97,46 @@ function entryOf({frame, tile, maximized, sizeBefore, monitor, offset, workspace
         if (offset)
             entry.offset = {x: offset.x, y: offset.y};
     }
-    if (isWorkspace(workspace))
+    if (workspace === null || (isWorkspace(workspace) && workspace !== 0))
         entry.workspace = workspace;
     return entry;
+}
+
+/** The workspace of a stored place: its number, or null for a window on all workspaces. */
+function workspaceOfPlace(place) {
+    return 'workspace' in place ? place.workspace : 0;
+}
+
+/** The places an application has, the most recent first: its entry, then those of other workspaces. */
+function placesOfApp(entry) {
+    if (!entry)
+        return [];
+    const {otherWorkspaces = [], ...own} = entry;
+    return [own, ...otherWorkspaces];
+}
+
+/** The application's entry made of its places, the most recent first. */
+function appOfPlaces([latest, ...others]) {
+    return others.length > 0 ? {...latest, otherWorkspaces: others} : latest;
+}
+
+/** Where in placesOfApp the place is that a window reads (see the top of this file), or -1. */
+function readIndex(entry, readFor) {
+    const own = placesOfApp(entry);
+    if (readFor === undefined)
+        return own.length > 0 ? 0 : -1; // the most recent
+    return own.findIndex(place => [null, readFor].includes(workspaceOfPlace(place)));
+}
+
+/** The place of the application a window reads (see the top of this file), or null. */
+function placeFor(entry, readFor) {
+    return placesOfApp(entry)[readIndex(entry, readFor)] ?? null;
+}
+
+/** The application's entry once this place was saved: the most recent, and the only one of its workspace. */
+function withPlace(entry, place) {
+    const workspace = workspaceOfPlace(place);
+    return appOfPlaces([place, ...placesOfApp(entry).filter(other => workspaceOfPlace(other) !== workspace)]);
 }
 
 /** Whether a stored entry is well formed; a bad optional part makes the whole entry bad. */
@@ -105,7 +153,7 @@ function isEntry(entry) {
         return false;
     if ('monitor' in entry && (typeof entry.monitor !== 'string' || entry.monitor === ''))
         return false;
-    if ('workspace' in entry && !isWorkspace(entry.workspace))
+    if ('workspace' in entry && entry.workspace !== null && !isWorkspace(entry.workspace))
         return false;
     // A relative position means nothing without the monitor it is relative to.
     return !('offset' in entry) || ('monitor' in entry && isOffset(entry.offset));
@@ -124,8 +172,16 @@ export function parsePlaces(text) {
 
     const places = {};
     for (const [key, entry] of Object.entries(parsed)) {
-        if (isEntry(entry))
-            places[key] = entryOf(entry);
+        if (!isEntry(entry))
+            continue;
+        // A corrupt place of another workspace is dropped, the others are kept.
+        const others = Array.isArray(entry.otherWorkspaces) ? entry.otherWorkspaces : [];
+        let app;
+        for (const other of others.toReversed()) {
+            if (isEntry(other) && !('otherWorkspaces' in other))
+                app = withPlace(app, entryOf(other));
+        }
+        places[key] = withPlace(app, entryOf(entry));
     }
     return keepMostRecent(places);
 }
@@ -159,14 +215,16 @@ function freeSizeOf(entry) {
  * The free size the application is known to have, to give a window back when it leaves a Tile
  * (ADR 0015): that of its free window, or the earlier size of a tiled or maximised one. Null
  * when none is known; it is never invented from the size of a Tile.
+ * @param {number} [readFor] the workspace to read for (see the top of this file)
  */
-export function freeSizeFor(places, key) {
-    return freeSizeOf(places[key]);
+export function freeSizeFor(places, key, readFor) {
+    return freeSizeOf(placeFor(places[key], readFor));
 }
 
 /**
  * The places after the user last changed a window of the application (ADR 0020). The
- * application becomes the most recently used one. The given places are not changed. A state
+ * application becomes the most recently used one, and the place is saved for the workspace the
+ * window is on, replacing the one saved there before (ADR 0021). The given places are not changed. A state
  * without a frame size, or with a name that is no Tile, is ignored.
  *
  * The free size is the application's, not the window's (ADR 0016): once one is known, it is kept
@@ -176,34 +234,36 @@ export function freeSizeFor(places, key) {
  * known free size; a tiled or maximised one with the known free size as its size before tiling.
  * Where none is known, the window's own is taken (its size before tiling, if it has one).
  * @param {{frame: object, tile?: string, maximized?: boolean, sizeBefore?: ?object,
- *   resized?: boolean}} state
+ *   resized?: boolean, workspace?: ?number}} state
  *   what the window is: a free window has only a frame, and `resized` if the user has just
  *   resized it freely (not from a Tile or maximised, not a move); a tiled one the Tile, the
  *   Tile's rectangle as frame and the size from before tiling (null or left out if none is
- *   known); a maximised one the flag and its frame
+ *   known); a maximised one the flag and its frame. `workspace` is the number of the workspace
+ *   the window is on, null for a window on all workspaces (left out: the first one)
  * @param {{id: ?string, workArea: object}[]} monitors the monitors now, to remember the one the
  *   window is on (the one whose work area is nearest to the centre of its frame) by its id and,
  *   for a free window, the position relative to it. A monitor without an id cannot be
  *   remembered: then the monitor the application had before is kept if the window is still on
  *   it (the old and the new frame are nearest to the same work area, or no monitor is given at
  *   all), else none is stored.
+ * @param {number} [readFor] the workspace whose place tells the free size and the monitor known
+ *   before (setting "per workspace"), left out for the place saved last (see the top of this file)
  */
-export function rememberWindow(places, key, state, monitors = []) {
+export function rememberWindow(places, key, state, monitors = [], readFor = undefined) {
     if (!isFrame(state.frame))
         return places; // for example a window that was never shown
     if (state.tile !== undefined && !TILES.includes(state.tile))
         return places;
 
-    const known = freeSizeOf(places[key]);
+    const previous = placeFor(places[key], readFor);
+    const known = freeSizeOf(previous);
     const free = !state.maximized && state.tile === undefined;
     const sizeBefore = free ? undefined : known ?? state.sizeBefore;
     const frame = free && known && !state.resized ? {...state.frame, ...known} : state.frame;
     const result = {...places};
     delete result[key]; // re-insert, so the most recently used application stays last
-    // A window on all workspaces (null) has none; a save that does not know it (undefined: only
-    // the opening size of a new window is followed) keeps the one remembered before.
-    const workspace = state.workspace === undefined ? places[key]?.workspace : state.workspace;
-    result[key] = entryOf({...state, frame, sizeBefore, workspace, ...monitorOf({...state, frame}, monitors, places[key])});
+    result[key] = withPlace(places[key],
+        entryOf({...state, frame, sizeBefore, ...monitorOf({...state, frame}, monitors, previous)}));
     return keepMostRecent(result);
 }
 
@@ -244,18 +304,27 @@ function monitorOf({frame, tile, maximized}, monitors, previous) {
  * already. An unknown application is remembered as a free window with this frame; one whose
  * place is a Tile or maximised, but has no earlier size, keeps that place and gets the size.
  * @param {object[]} monitors as for rememberWindow
- * @param {?object} previous the application's place as an earlier call stored it for this window,
+ * @param {?object} previous the application's entry as an earlier call stored it for this window,
  *   when the application resized the window itself after it opened: the size counts as unknown
- *   as long as the place is still exactly that one, so it follows the application, but never
+ *   as long as the entry is still exactly that one, so it follows the application, but never
  *   replaces anything the user saved since (ADR 0020), also not a move at the same size
+ * @param {{workspace?: ?number, readFor?: number}} where the workspace the window opened on
+ *   (null if on all workspaces), saved with the size, and the workspace whose place tells whether
+ *   a free size is known, as for rememberWindow (ADR 0021)
  */
-export function rememberInitialSize(places, key, frame, monitors = [], previous = null) {
+export function rememberInitialSize(places, key, frame, monitors = [], previous = null,
+    {workspace, readFor} = {}) {
+    const index = readIndex(places[key], readFor);
+    const own = placesOfApp(places[key]);
+    const read = own[index] ?? null;
     const following = previous !== null && sameEntry(places[key], previous);
-    if (!isFrame(frame) || (freeSizeOf(places[key]) && !following))
+    if (!isFrame(frame) || (freeSizeOf(read) && !following))
         return places;
-    if (!places[key] || (!places[key].tile && !places[key].maximized))
-        return rememberWindow(places, key, {frame, resized: true}, monitors);
-    return {...places, [key]: {...places[key], sizeBefore: copySize(frame)}};
+    if (!read || (!read.tile && !read.maximized))
+        return rememberWindow(places, key, {frame, resized: true, workspace}, monitors, readFor);
+    // A Tile or maximised place gets the size where it is, on its own workspace.
+    own[index] = entryOf({...read, sizeBefore: frame});
+    return {...places, [key]: appOfPlaces(own)};
 }
 
 /** Whether two stored entries hold the same place (entryOf writes the parts in a fixed order). */
@@ -309,16 +378,14 @@ function nearestMonitorIndex(monitors, frame) {
  *   monitor it is returned as it is); tile: the Tile's rectangle in the work area, the work
  *   area itself (for the anchoring rule), the index of the monitor and the size to give back
  *   when the window is dragged out, null if none is known; maximized: the index of the monitor in `monitors`.
- *   Each also has `workspace`, the number of the workspace to put the window on, if one is remembered.
+ *   A window is never sent to another workspace: it opens where the user is (ADR 0021).
+ * @param {number} [readFor] the workspace to read for (see the top of this file)
  */
-export function placementFor(places, key, monitors) {
-    const entry = places[key];
+export function placementFor(places, key, monitors, readFor) {
+    const entry = placeFor(places[key], readFor);
     if (!entry)
         return null;
-    const placement = placementOnMonitor(entry, monitors);
-    if (isWorkspace(entry.workspace))
-        placement.workspace = entry.workspace;
-    return placement;
+    return placementOnMonitor(entry, monitors);
 }
 
 function placementOnMonitor(entry, monitors) {
@@ -373,11 +440,12 @@ function fitInto(frame, area) {
  *   siblings: the frames of the application's other open windows, the most recently used
  *   first (at least one); monitors: for each monitor `workArea` and, as for the Edge zones,
  *   `width`, `height`, `widthMm`, `heightMm` (the last two may be missing)
+ * @param {number} [readFor] the workspace to read the free size for (see the top of this file)
  * @returns {{kind: 'free', rect: object}}
  */
-export function placementForSecondWindow(places, key, {defaultSize, siblings, monitors}) {
+export function placementForSecondWindow(places, key, {defaultSize, siblings, monitors}, readFor) {
     const open = siblings[0];
-    const size = freeSizeOf(places[key]) ?? copySize(defaultSize);
+    const size = freeSizeOf(placeFor(places[key], readFor)) ?? copySize(defaultSize);
     const monitor = monitors[nearestMonitorIndex(monitors, open)] ?? {};
     const step = Math.round(SECOND_WINDOW_OFFSET_CM * pixelsPerCm(monitor));
     const fit = frame => monitor.workArea ? fitInto(frame, monitor.workArea) : frame;
