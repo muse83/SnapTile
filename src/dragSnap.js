@@ -22,7 +22,9 @@ const POLL_INTERVAL_MS = 30;
  * The window memory puts a reopened window into its Tile through snapWindow(), the same path a
  * drop takes, but with the earlier size it remembered (or none) instead of the current one.
  * It also tells, through setDefaultSizeSource(), the free size an application is known to have
- * (ADR 0015): a window that leaves a Tile without a size of its own gets that one.
+ * (ADR 0015): a window that leaves a Tile without a size of its own gets that one. And it tells,
+ * through setSnapListener(), when snapToTile() put a window into a Tile, which only the user does
+ * (a Third shortcut, a GNOME half), so the memory saves it at once (ADR 0020).
  */
 export class DragSnap {
     constructor(monitorSizes, tiledWindows) {
@@ -33,6 +35,15 @@ export class DragSnap {
         this._drag = null; // {window, state, sourceId} while a move is running
         this._signals = [];
         this._defaultSizeOf = () => null;
+        this._snapListener = () => {};
+    }
+
+    /**
+     * Sets what is called with the window each time snapToTile() has put it into a Tile; null
+     * for nothing.
+     */
+    setSnapListener(listener) {
+        this._snapListener = listener ?? (() => {});
     }
 
     /**
@@ -198,6 +209,7 @@ export class DragSnap {
         this.snapWindow(window, {
             rect: tileRect(tile, workArea), workArea, tile, monitor: window.get_monitor(),
         }, sizeBefore);
+        this._snapListener(window);
     }
 
     /**

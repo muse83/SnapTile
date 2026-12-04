@@ -1,6 +1,8 @@
 # Window memory: per application, stored in settings, with a switch and a clear button
 
 Status: accepted (2026-10-23, maintainer decision in a grilling session). Spec: issue #8.
+When a place is saved was replaced by ADR 0020: only when the user changes a window, never on
+close or disable.
 
 ## Decisions
 

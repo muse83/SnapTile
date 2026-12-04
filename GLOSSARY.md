@@ -10,10 +10,12 @@ The GNOME Shell extension this project builds; it snaps windows to fixed screen 
 _Avoid_: Gtile (name already taken by another GNOME extension)
 
 **Window memory**:
-Remembering where an application's window was when it was last closed so a new window
-reappears the same way: size and position, or the Tile, or maximised, on the same workspace. One place per
-application; the window last moved, resized or closed counts. Has a switch and a clear button
-in the Extensions manager. Dialogs are never part of it.
+Remembering where the user last put an application's window so a new window reappears the
+same way: size and position, or the Tile, or maximised, on the same workspace. One place per
+application; the window last changed by the user counts. Saved only when the user changes a
+window (moves, resizes, tiles, maximises it or moves it to another workspace), never when it
+closes or SnapTile is switched off (ADR 0020). Has a switch and a clear button in the
+Extensions manager. Dialogs are never part of it.
 
 **Free size**:
 The size an application's window has when it is in no Tile and not maximised. Starts as the

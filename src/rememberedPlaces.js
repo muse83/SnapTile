@@ -17,7 +17,8 @@
 // sizeBefore is {width, height}. An unknown free size is never invented: it is left out.
 // The free size of an application (ADR 0016) is the size of its free entry, or the sizeBefore of
 // the others. Only rememberWindow with `resized` and rememberInitialSize replace it; moving,
-// closing, tiling and disabling keep it, whatever size the window has at that moment.
+// tiling and maximising keep it, whatever size the window has at that moment. Only changes the
+// user makes to a window are saved, never a close or a disable (ADR 0020).
 // Each of them may also hold `monitor`, the id of the monitor the window was on (see ADR 0012),
 // and a free window `offset`, {x, y}: its position relative to that monitor's work area. Both
 // are left out when the monitor had no id; the frame is then all that tells the monitor.
@@ -164,13 +165,13 @@ export function freeSizeFor(places, key) {
 }
 
 /**
- * The places after a window of the application was last moved, resized or closed. The
+ * The places after the user last changed a window of the application (ADR 0020). The
  * application becomes the most recently used one. The given places are not changed. A state
  * without a frame size, or with a name that is no Tile, is ignored.
  *
  * The free size is the application's, not the window's (ADR 0016): once one is known, it is kept
  * whatever size the window has now, so a window that was shrunk to fit a smaller monitor, grew by
- * itself, sits in a GNOME half or closes mid-resize cannot replace it. Only a window the user
+ * itself or sits in a GNOME half cannot replace it. Only a window the user
  * freely resized (`resized`) does. A free window is then remembered at its position with the
  * known free size; a tiled or maximised one with the known free size as its size before tiling.
  * Where none is known, the window's own is taken (its size before tiling, if it has one).
@@ -189,7 +190,7 @@ export function freeSizeFor(places, key) {
  */
 export function rememberWindow(places, key, state, monitors = []) {
     if (!isFrame(state.frame))
-        return places; // for example a window that closed before it was ever shown
+        return places; // for example a window that was never shown
     if (state.tile !== undefined && !TILES.includes(state.tile))
         return places;
 
@@ -243,43 +244,31 @@ function monitorOf({frame, tile, maximized}, monitors, previous) {
  * already. An unknown application is remembered as a free window with this frame; one whose
  * place is a Tile or maximised, but has no earlier size, keeps that place and gets the size.
  * @param {object[]} monitors as for rememberWindow
- * @param {?{width: number, height: number}} previous the opening size an earlier call stored for
- *   this window, when the application resized the window itself after it opened: the size
- *   counts as unknown as long as it is still that one, so it follows the application, but
- *   never replaces what the user or another window saved since
+ * @param {?object} previous the application's place as an earlier call stored it for this window,
+ *   when the application resized the window itself after it opened: the size counts as unknown
+ *   as long as the place is still exactly that one, so it follows the application, but never
+ *   replaces anything the user saved since (ADR 0020), also not a move at the same size
  */
 export function rememberInitialSize(places, key, frame, monitors = [], previous = null) {
-    const known = freeSizeOf(places[key]);
-    const unchanged = known && !(previous && known.width === previous.width && known.height === previous.height);
-    if (!isFrame(frame) || unchanged)
+    const following = previous !== null && sameEntry(places[key], previous);
+    if (!isFrame(frame) || (freeSizeOf(places[key]) && !following))
         return places;
     if (!places[key] || (!places[key].tile && !places[key].maximized))
         return rememberWindow(places, key, {frame, resized: true}, monitors);
     return {...places, [key]: {...places[key], sizeBefore: copySize(frame)}};
 }
 
+/** Whether two stored entries hold the same place (entryOf writes the parts in a fixed order). */
+function sameEntry(a, b) {
+    return a !== undefined && JSON.stringify(a) === JSON.stringify(b);
+}
+
 /**
- * The places after a free window of the application was last moved, resized or closed.
+ * The places after the user last moved or resized a free window of the application.
  * @param {boolean} resized whether the user freely resized it, as for rememberWindow
  */
 export function rememberFree(places, key, frame, resized = false) {
     return rememberWindow(places, key, {frame, resized});
-}
-
-/**
- * The places after a window of the application closed. The window last moved or resized
- * counts, so a window that closes does not overwrite what another window of the same
- * application saved after it: then the given places are returned as they are. Otherwise the
- * closing window was the last action, as in rememberWindow.
- * @param {number} closingSavedAt when the closing window last saved its place (0: never)
- * @param {number[]} otherSavedAts the same for the application's other open windows; later
- *   saves have higher numbers
- * @param {object[]} monitors as for rememberWindow
- */
-export function rememberOnClose(places, key, state, closingSavedAt, otherSavedAts, monitors = []) {
-    if (otherSavedAts.some(savedAt => savedAt > closingSavedAt))
-        return places;
-    return rememberWindow(places, key, state, monitors);
 }
 
 /** The index of the work area nearest to the centre of the frame (0 without any work area). */

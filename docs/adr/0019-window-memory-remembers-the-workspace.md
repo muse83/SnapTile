@@ -1,6 +1,8 @@
 # Window memory remembers the workspace and shows it when the window opens
 
-Status: accepted (2026-11-28, maintainer decision). Adds to ADR 0007 and ADR 0012.
+Status: accepted (2026-11-28, maintainer decision). Adds to ADR 0007 and ADR 0012. Since ADR 0020
+the workspace is saved when the user changes the window (also moves it to another workspace),
+not on close.
 
 ## Problem
 

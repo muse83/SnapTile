@@ -6,7 +6,7 @@ import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import {tileOfFrame} from './tileDecision.js';
-import {appKeyOf, freeSizeFor, parsePlaces, placementFor, placementForSecondWindow, rememberInitialSize, rememberOnClose, rememberWindow, serialisePlaces} from './rememberedPlaces.js';
+import {appKeyOf, freeSizeFor, parsePlaces, placementFor, placementForSecondWindow, rememberInitialSize, rememberWindow, serialisePlaces} from './rememberedPlaces.js';
 
 // The application of the Extensions manager; its windows include the preferences window of this
 // extension, which runs in another process and must stay open while it closes the others.
@@ -17,8 +17,10 @@ const RESIZE_OPS = new Set(Object.entries(Meta.GrabOp)
     .filter(([name]) => name.includes('RESIZING')).map(([, op]) => op));
 
 /**
- * Window memory (ADR 0007, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0015, ADR 0016): remembers the place of an application's window when the
- * user finishes moving or resizing it, when it closes and when the extension is disabled, and
+ * Window memory (ADR 0007, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0015, ADR 0016, ADR 0020):
+ * remembers the place of an application's window each time the user changes the window (ends a
+ * move or resize, maximises or un-maximises it, snaps it with a Third shortcut or into a GNOME
+ * half, moves it to another workspace), never when it closes or the extension is disabled, and
  * puts the next new window of that application there: the size and position of a free window,
  * the Tile of a tiled one (through the drag's own snap path), or maximised. A new window of an
  * application that already has an open window is never put into a Tile or maximised: it opens
@@ -53,20 +55,18 @@ export class WindowMemory {
         this._dragSnap = dragSnap;
         this._places = {};
         this._signals = [];
-        // Every window watched until it closes: {closingId, arriving, unmaximizedId, savedAt,
-        // forgotten, openingSizeId, openingSize}. Arriving marks a window created since enable
-        // that is not placed yet; unmaximizedId is the wait for a window that maximised itself
-        // to say it has its free size back; savedAt is when the window last saved its place (a
-        // number from _saves, 0: never), to tell which of an application's windows saved last;
-        // forgotten marks a window that was open when the memory was cleared: it saves nothing,
-        // not even when it closes, until the user moves or resizes it again (see
-        // _forgetOpenWindows); openingSizeId is the connection that follows an application
-        // resizing its new window and openingSize the size it last stored (see
-        // _rememberOpeningSize); grab is what the window was when the user took hold of it,
-        // {free, size, op}, to tell a free resize (the only thing that replaces the application's
-        // free size, ADR 0016) from a move or a resize out of a Tile.
+        // Every window watched until it closes: {ids, arriving, settled, unmaximizedId,
+        // resizedId, openingSizeId, openingSize, openingEntry, grab}. ids are the window's own
+        // connections for its whole life; arriving marks a window created since enable that is
+        // not placed yet, settled one whose placement is over, so a change of it is the user's
+        // (ADR 0020); unmaximizedId is the wait for a window that maximised itself to say it has
+        // its free size back; resizedId the wait for a window the user maximised or un-maximised
+        // to have its new frame, to save it then; openingSizeId is the connection that follows an
+        // application resizing its new window, openingSize the size and openingEntry the place it
+        // last stored (see _rememberOpeningSize); grab is what the window was when the user took
+        // hold of it, {free, size, op}, to tell a free resize (the only thing that replaces the
+        // application's free size, ADR 0016) from a move or a resize out of a Tile.
         this._windows = new Map();
-        this._saves = 0;
         // Saves that wait for the monitors' names, in order: functions that store the place.
         this._waiting = [];
     }
@@ -76,6 +76,7 @@ export class WindowMemory {
         this._places = parsePlaces(this._settings.get_string('places'));
 
         this._dragSnap.setDefaultSizeSource(window => this._defaultSizeOf(window));
+        this._dragSnap.setSnapListener(window => this._saveChange(window));
         for (const actor of global.get_window_actors()) {
             this._watch(actor.meta_window, false);
             this._adoptIfTiled(actor.meta_window);
@@ -102,26 +103,23 @@ export class WindowMemory {
                 (manager, actor) => this._place(actor.meta_window))]);
     }
 
-    /** Call from the extension's disable(). Saves every open window first (if switched on). */
+    /**
+     * Call from the extension's disable(). Saves nothing of the open windows (disabling is no
+     * change by the user, ADR 0020), only the user's changes that still wait for the monitors.
+     */
     destroy() {
         this._dragSnap.setDefaultSizeSource(null);
+        this._dragSnap.setSnapListener(null);
         try {
-            if (this._isMemoryOn()) {
-                this._runWaiting();
-                this._saveOpenWindows();
-            }
+            this._runWaiting();
             Gio.Settings.sync(); // the session may end right after disable, so write it out now
         } finally {
             this._waiting = [];
             for (const [object, id] of this._signals)
                 object.disconnect(id);
             this._signals = [];
-            for (const [window, entry] of this._windows) {
-                window.disconnect(entry.closingId);
-                if (entry.unmaximizedId)
-                    window.disconnect(entry.unmaximizedId);
-                this._stopFollowingOpeningSize(window);
-            }
+            for (const window of this._windows.keys())
+                this._unwatch(window);
             this._windows.clear();
         }
     }
@@ -160,36 +158,30 @@ export class WindowMemory {
             return;
         this._places = parsePlaces(text);
         this._waiting = []; // they would bring back what was cleared or replaced
-        // What the open windows saved is gone or replaced, so none of them has a later save
-        // that its siblings must respect when they close.
-        for (const entry of this._windows.values())
-            entry.savedAt = 0;
         if (Object.keys(this._places).length === 0)
-            this._forgetOpenWindows(); // cleared: the open windows must not fill it again
+            this._stopFollowingOpeningSizes(); // cleared: the open windows must not fill it again
     }
 
     /**
-     * The memory was cleared: every window that is open now forgets what it would have saved.
-     * It saves nothing again, also not when it closes, until the user moves or resizes it.
+     * The memory was cleared: no open window stores its opening size any more. Nothing else
+     * of an open window is saved until the user changes it (ADR 0020).
      */
-    _forgetOpenWindows() {
-        for (const [window, entry] of this._windows) {
-            entry.forgotten = true;
+    _stopFollowingOpeningSizes() {
+        for (const window of this._windows.keys())
             this._stopFollowingOpeningSize(window);
-        }
     }
 
     /**
      * The preferences window asks to clear the memory and close every window (it clears the
      * stored places itself). The windows are asked to close the way their close button does, so
      * an application may still ask about unsaved work or refuse; one that stays open saves
-     * nothing until the user moves it. The preferences window of another process stays.
+     * nothing until the user changes it. The preferences window of another process stays.
      */
     _closeAllWindows() {
         if (!this._settings.get_boolean('close-all-windows'))
             return;
         this._settings.set_boolean('close-all-windows', false);
-        this._forgetOpenWindows();
+        this._stopFollowingOpeningSizes();
         for (const actor of global.get_window_actors()) {
             const window = actor.meta_window;
             if (window.get_window_type() === Meta.WindowType.NORMAL &&
@@ -201,12 +193,68 @@ export class WindowMemory {
     _watch(window, arriving) {
         if (this._windows.has(window))
             return;
-        const closingId = window.connect('unmanaging', () => {
-            this._stopFollowingOpeningSize(window);
-            this._saveOnClose(window);
-            this._windows.delete(window); // the window is going away, its connections with it
+        const ids = [
+            // Closing saves nothing (ADR 0020): the window is going away, its connections with it.
+            window.connect('unmanaging', () => {
+                this._unwatch(window);
+                this._windows.delete(window);
+            }),
+            window.connect('notify::maximized-horizontally', () => this._onMaximizedChanged(window)),
+            window.connect('notify::maximized-vertically', () => this._onMaximizedChanged(window)),
+            window.connect('workspace-changed', () => {
+                if (this._isUserChange(window))
+                    this._saveChange(window);
+            }),
+        ];
+        this._windows.set(window, {ids, arriving, settled: !arriving, unmaximizedId: 0, resizedId: 0,
+            openingSizeId: 0, openingSize: null, openingEntry: null, grab: null});
+    }
+
+    /** Removes every connection this class made to the window. */
+    _unwatch(window) {
+        const entry = this._windows.get(window);
+        entry.ids.forEach(id => window.disconnect(id));
+        entry.ids = [];
+        if (entry.unmaximizedId)
+            window.disconnect(entry.unmaximizedId);
+        entry.unmaximizedId = 0;
+        this._stopWaitingForNewFrame(window);
+        this._stopFollowingOpeningSize(window);
+    }
+
+    /**
+     * Whether a change of the window now is the user's (ADR 0020): its placement is over and the
+     * user is not holding it (the end of a move or resize saves it anyway).
+     */
+    _isUserChange(window) {
+        const entry = this._windows.get(window);
+        return entry !== undefined && entry.settled && entry.grab === null;
+    }
+
+    /**
+     * The window was maximised or un-maximised. By the user, once its placement is over: it is
+     * saved as soon as it has its new frame (Mutter changes the flags first). A GNOME half
+     * (maximised in one direction only) is left to GnomeHalves, which makes it a Tile and so
+     * saves it through the snap listener.
+     */
+    _onMaximizedChanged(window) {
+        if (!this._isUserChange(window) || this._windows.get(window).resizedId)
+            return;
+        if (!window.is_maximized() && (window.maximized_horizontally || window.maximized_vertically))
+            return;
+        const entry = this._windows.get(window);
+        entry.resizedId = window.connect('size-changed', () => {
+            this._stopWaitingForNewFrame(window);
+            this._saveChange(window);
         });
-        this._windows.set(window, {closingId, arriving, unmaximizedId: 0, savedAt: 0, forgotten: false, openingSizeId: 0, openingSize: null, grab: null});
+    }
+
+    _stopWaitingForNewFrame(window) {
+        const entry = this._windows.get(window);
+        if (entry?.resizedId) {
+            window.disconnect(entry.resizedId);
+            entry.resizedId = 0;
+        }
     }
 
     /**
@@ -242,6 +290,7 @@ export class WindowMemory {
      */
     _onGrabBegin(window, op) {
         this._stopFollowingOpeningSize(window);
+        this._stopWaitingForNewFrame(window); // the end of the grab saves it
         const entry = this._windows.get(window);
         if (!entry)
             return;
@@ -267,35 +316,30 @@ export class WindowMemory {
      */
     _saveAfterGrab(window, op) {
         const entry = this._windows.get(window);
-        const grab = entry?.grab;
-        if (entry)
-            entry.grab = null;
-        const found = entry && this._isMemoryOn() && this._stateOf(window);
-        if (!found)
+        if (!entry)
             return;
+        const grab = entry.grab;
+        entry.grab = null;
+        let resized = false;
         if (grab?.free && (RESIZE_OPS.has(op) || RESIZE_OPS.has(grab.op))) {
             const {width, height} = window.get_frame_rect();
-            found.state.resized = width !== grab.size.width || height !== grab.size.height;
+            resized = width !== grab.size.width || height !== grab.size.height;
         }
-        entry.forgotten = false;
-        entry.savedAt = ++this._saves;
-        this._whenMonitorsKnown(() =>
-            this._store(rememberWindow(this._places, found.key, found.state, this._monitors())));
+        this._saveChange(window, resized);
     }
 
-    /** A window closes: its place counts unless another window of the application saved later. */
-    _saveOnClose(window) {
-        const entry = this._windows.get(window);
-        const found = this._isMemoryOn() && !entry.forgotten && this._stateOf(window);
+    /**
+     * The user changed the window: its place is saved as it is now (ADR 0020).
+     * @param {boolean} resized whether the user freely resized it (ADR 0016)
+     */
+    _saveChange(window, resized = false) {
+        const found = this._isMemoryOn() && this._stateOf(window);
         if (!found)
             return;
-        const others = [...this._windows]
-            .filter(([other]) => other !== window && appKeyOf(factsOf(other)) === found.key)
-            .map(([, otherEntry]) => otherEntry.savedAt);
-        const closingSavedAt = entry.savedAt;
+        if (resized)
+            found.state.resized = true;
         this._whenMonitorsKnown(() =>
-            this._store(rememberOnClose(this._places, found.key, found.state, closingSavedAt, others,
-                this._monitors())));
+            this._store(rememberWindow(this._places, found.key, found.state, this._monitors())));
     }
 
     /** Runs the save now, or as soon as Mutter has told the monitors' names if it has not yet. */
@@ -316,27 +360,6 @@ export class WindowMemory {
             save();
     }
 
-    /**
-     * The extension is being disabled: every open window saves its place, the one used most
-     * recently last so that it wins.
-     */
-    _saveOpenWindows() {
-        const recentFirst = global.display.get_tab_list(Meta.TabList.NORMAL, null);
-        const rank = window => {
-            const index = recentFirst.indexOf(window);
-            return index === -1 ? recentFirst.length : index; // not in the list: oldest
-        };
-        const monitors = this._monitors();
-        let places = this._places;
-        const saving = [...this._windows.keys()].filter(window => !this._windows.get(window).forgotten);
-        for (const window of saving.sort((a, b) => rank(b) - rank(a))) {
-            const found = this._stateOf(window);
-            if (found)
-                places = rememberWindow(places, found.key, found.state, monitors);
-        }
-        this._store(places);
-    }
-
     /** Keeps the places and writes them to the settings if they changed. */
     _store(places) {
         if (places === this._places)
@@ -351,6 +374,16 @@ export class WindowMemory {
         if (!entry?.arriving)
             return; // already open when the extension was enabled, or shown again after hiding
         entry.arriving = false;
+        try {
+            this._placeArriving(window, entry);
+        } finally {
+            // Unless it waits for a window that maximised itself, the placement is over: what
+            // happens to the window from now on is the user's doing (ADR 0020).
+            entry.settled = entry.unmaximizedId === 0;
+        }
+    }
+
+    _placeArriving(window, entry) {
         if (!this._isMemoryOn())
             return; // a window that opens while switched off is "already open" once it is on again
 
@@ -381,14 +414,18 @@ export class WindowMemory {
         entry.unmaximizedId = window.connect('size-changed', () => {
             window.disconnect(entry.unmaximizedId);
             entry.unmaximizedId = 0;
-            if (window.is_fullscreen()) // full screen wins, a Tile must not be forced on it
-                return;
-            // A second window is asked again: its own default size is only known now. A first
-            // window keeps its placement, also if a window of the application opened meanwhile.
-            const placementNow = isSecond ?
-                this._placementOf(window, key, this._openWindowsOf(window, key)) : placement;
-            if (placementNow)
-                this._put(window, placementNow);
+            try {
+                if (window.is_fullscreen()) // full screen wins, a Tile must not be forced on it
+                    return;
+                // A second window is asked again: its own default size is only known now. A first
+                // window keeps its placement, also if a window of the application opened meanwhile.
+                const placementNow = isSecond ?
+                    this._placementOf(window, key, this._openWindowsOf(window, key)) : placement;
+                if (placementNow)
+                    this._put(window, placementNow);
+            } finally {
+                entry.settled = true;
+            }
         });
         window.unmaximize();
     }
@@ -419,14 +456,23 @@ export class WindowMemory {
         });
     }
 
-    /** Stores the window's frame as the opening size, replacing the one it stored itself before. */
+    /**
+     * Stores the window's frame as the opening size, replacing the place it stored itself before.
+     * Once anything else saved the application's place, it stops following for good.
+     */
     _storeOpeningSize(window, key) {
         const entry = this._windows.get(window);
         const frame = plainRect(window.get_frame_rect());
-        const previous = entry.openingSize;
         entry.openingSize = {width: frame.width, height: frame.height};
-        const remember = () =>
-            this._store(rememberInitialSize(this._places, key, frame, this._monitors(), previous));
+        const remember = () => {
+            const places = rememberInitialSize(this._places, key, frame, this._monitors(), entry.openingEntry);
+            if (places === this._places) { // another window or the user was first
+                this._stopFollowingOpeningSize(window);
+                return;
+            }
+            this._store(places);
+            entry.openingEntry = this._places[key] ?? null;
+        };
         // A known application needs no monitor name for this, so its size is there at once.
         if (Object.hasOwn(this._places, key))
             remember();

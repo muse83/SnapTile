@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 
 import {TILES, tileRect} from '../../src/tileDecision.js';
-import {MAX_APPLICATIONS, appKeyOf, freeSizeFor, parsePlaces, placementFor, placementForSecondWindow, rememberFree, rememberInitialSize, rememberOnClose, rememberWindow, serialisePlaces} from '../../src/rememberedPlaces.js';
+import {MAX_APPLICATIONS, appKeyOf, freeSizeFor, parsePlaces, placementFor, placementForSecondWindow, rememberFree, rememberInitialSize, rememberWindow, serialisePlaces} from '../../src/rememberedPlaces.js';
 
 const FRAME = {x: 100, y: 120, width: 800, height: 600};
 const WORK = {x: 0, y: 32, width: 1920, height: 1048};
@@ -46,7 +46,7 @@ test('what is stored reads back as the same places', () => {
 
 // --- remembering a free window ---
 
-test('a closed free window is remembered by its frame, per application', () => {
+test('a free window is remembered by its frame, per application', () => {
     const places = rememberFree({}, 'org.example.Editor', FRAME);
     assert.deepEqual(places, {'org.example.Editor': {frame: FRAME}});
 });
@@ -67,34 +67,10 @@ test('remembering does not change the places it was given, nor keep the frame ob
     assert.equal(after.b.frame.x, FRAME.x);
 });
 
-test('a window that closed before it ever had a size is not remembered', () => {
+test('a window that never had a size is not remembered', () => {
     const before = {a: {frame: FRAME}};
     assert.deepEqual(rememberFree(before, 'b', {x: 0, y: 0, width: 0, height: 0}), before);
     assert.deepEqual(rememberFree(before, 'a', {x: 0, y: 0, width: 0, height: 0}), before);
-});
-
-// --- last action wins ---
-
-test('closing a window that was moved last remembers its frame', () => {
-    const before = {a: {frame: FRAME}};
-    const moved = {...FRAME, x: 5};
-    assert.deepEqual(rememberOnClose(before, 'a', {frame: moved}, 3, [1, 2]), {a: {frame: moved}});
-});
-
-test('closing a window does not overwrite a younger save of another window of the application', () => {
-    const before = {a: {frame: FRAME}};
-    assert.equal(rememberOnClose(before, 'a', {frame: {...FRAME, x: 5}}, 2, [1, 7]), before);
-});
-
-test('a window never saved is older than a window that was', () => {
-    const before = {a: {frame: FRAME}};
-    assert.equal(rememberOnClose(before, 'a', {frame: {...FRAME, x: 5}}, 0, [4]), before);
-});
-
-test('when no window of the application was saved, the closing one is the last action', () => {
-    const closed = {...FRAME, x: 5};
-    assert.deepEqual(rememberOnClose({}, 'a', {frame: closed}, 0, [0, 0]), {a: {frame: closed}});
-    assert.deepEqual(rememberOnClose({}, 'a', {frame: closed}, 0, []), {a: {frame: closed}});
 });
 
 // --- how many applications are kept ---
@@ -265,14 +241,6 @@ test('a free window after a tiled one leaves nothing of the Tile behind', () => 
     assert.deepEqual(rememberFree(maximised, 'a', FRAME), {a: {frame: FRAME}});
     const resized = {width: 500, height: 400};
     assert.deepEqual(rememberFree(before, 'a', {...FRAME, ...resized}, true), {a: {frame: {...FRAME, ...resized}}});
-});
-
-test('a closing tiled window follows the same last-action rule as a free one', () => {
-    const before = {a: {frame: FRAME}};
-    const tiled = {frame: LEFT_TILE, tile: 'left', sizeBefore: SIZE_BEFORE};
-    assert.deepEqual(rememberOnClose(before, 'a', tiled, 3, [1]),
-        {a: {frame: LEFT_TILE, tile: 'left', sizeBefore: {width: FRAME.width, height: FRAME.height}}});
-    assert.equal(rememberOnClose(before, 'a', tiled, 1, [3]), before);
 });
 
 test('remembering a tiled window does not change the places it was given, nor keep its objects', () => {
@@ -483,14 +451,9 @@ test('with no monitor information at all the monitor remembered before is kept, 
     }
 });
 
-test('a window closing without a monitor name keeps the monitor remembered before', () => {
-    const places = rememberOnClose(REMEMBERED_ON_RIGHT, 'a', {frame: MOVED_ON_RIGHT}, 0, [], UNNAMED);
+test('a window saved without a monitor name keeps the monitor remembered before', () => {
+    const places = rememberWindow(REMEMBERED_ON_RIGHT, 'a', {frame: MOVED_ON_RIGHT}, UNNAMED);
     assert.deepEqual(places.a, {frame: MOVED_ON_RIGHT, monitor: 'HDMI-1', offset: {x: 180, y: 150}});
-});
-
-test('a window closing is remembered with its monitor too', () => {
-    const places = rememberOnClose({}, 'a', {frame: ON_RIGHT}, 0, [], [LEFT_MONITOR, RIGHT_MONITOR]);
-    assert.deepEqual(places.a.monitor, 'HDMI-1');
 });
 
 test('the monitor and the relative position survive being stored and read back', () => {
@@ -812,32 +775,39 @@ test('a frame without a size is not remembered as the opening size', () => {
     assert.equal(rememberInitialSize(places, 'a', {...FRAME, width: 0}), places);
 });
 
-test('the opening size follows the application while it is still the one remembered for it', () => {
+test('the opening size follows the application while the place is still the one it stored itself', () => {
     const first = rememberInitialSize({}, 'a', FRAME);
     const bigger = {...FRAME, width: 1000, height: 700};
-    const next = rememberInitialSize(first, 'a', bigger, [], {width: FRAME.width, height: FRAME.height});
+    const next = rememberInitialSize(first, 'a', bigger, [], first.a);
     assert.deepEqual(next.a.frame, bigger);
 
     const tiled = rememberInitialSize({a: {frame: LEFT_TILE, tile: 'left'}}, 'a', FRAME);
-    const followed = rememberInitialSize(tiled, 'a', bigger, [], {width: FRAME.width, height: FRAME.height});
+    const followed = rememberInitialSize(tiled, 'a', bigger, [], tiled.a);
     assert.deepEqual(followed.a.sizeBefore, {width: 1000, height: 700});
     assert.equal(followed.a.tile, 'left');
 });
 
-test('the opening size does not replace a size the user set or another window saved since', () => {
-    const userSized = {a: {frame: {...FRAME, width: 900}}};
+test('the opening size does not replace a size the user set since', () => {
+    const first = rememberInitialSize({}, 'a', FRAME);
+    const userSized = rememberWindow(first, 'a', {frame: {...FRAME, width: 900}, resized: true});
     const bigger = {...FRAME, width: 1000, height: 700};
-    assert.equal(rememberInitialSize(userSized, 'a', bigger, [], {width: FRAME.width, height: FRAME.height}), userSized);
+    assert.equal(rememberInitialSize(userSized, 'a', bigger, [], first.a), userSized);
+});
+
+test('the opening size does not replace a place the user saved since at the same size', () => {
+    // A second window of the same size, moved by the user: only its position differs.
+    const first = rememberInitialSize({}, 'a', FRAME);
+    const moved = rememberWindow(first, 'a', {frame: {...FRAME, x: 500, y: 400}});
+    const grown = {...FRAME, width: 900};
+    assert.equal(rememberInitialSize(moved, 'a', grown, [], first.a), moved);
 });
 
 // --- the free size is the application's: only a free resize by the user replaces it (ADR 0016) ---
 
-test('moving or closing a window at another size keeps the free size, and takes the new position', () => {
+test('moving a window at another size keeps the free size, and takes the new position', () => {
     const before = {a: {frame: FRAME}};
     const shrunk = {x: 300, y: 250, width: 500, height: 300}; // for example fitted to a smaller monitor
     assert.deepEqual(rememberWindow(before, 'a', {frame: shrunk}).a.frame,
-        {x: 300, y: 250, width: FRAME.width, height: FRAME.height});
-    assert.deepEqual(rememberOnClose(before, 'a', {frame: shrunk}, 2, [1]).a.frame,
         {x: 300, y: 250, width: FRAME.width, height: FRAME.height});
 });
 
@@ -861,12 +831,13 @@ test('an application without a free size takes the size of the first window save
     assert.deepEqual(rememberWindow(onlyTile, 'a', {frame: FRAME}).a.frame, FRAME);
 });
 
-test('the opening size following the application replaces the free size it stored itself, nothing else', () => {
+test('the opening size following the application replaces the place it stored itself, nothing else', () => {
     const first = rememberInitialSize({}, 'a', FRAME);
     const grown = {...FRAME, width: 900};
-    assert.deepEqual(rememberInitialSize(first, 'a', grown, [], {width: FRAME.width, height: FRAME.height}).a.frame, grown);
+    assert.deepEqual(rememberInitialSize(first, 'a', grown, [], first.a).a.frame, grown);
     // another window saved a free size since: it stays
-    assert.equal(rememberInitialSize(first, 'a', grown, [], {width: 1, height: 1}), first);
+    const other = rememberWindow(first, 'a', {frame: {...FRAME, width: 1, height: 1}, resized: true});
+    assert.equal(rememberInitialSize(other, 'a', grown, [], first.a), other);
 });
 
 test('the resized flag changes nothing for a tiled or maximised window', () => {

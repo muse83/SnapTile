@@ -5,10 +5,10 @@ set -u
 SHELL_LOG=/tmp/smoke-shell.log
 FAILS=0
 
-# Maximum runtime of the whole run in seconds (see CLAUDE.md): 234 now, one more for every new
+# Maximum runtime of the whole run in seconds (see CLAUDE.md): 235 now, one more for every new
 # check. The run fails when it takes longer. A single check has no limit of its own; each one
 # prints how long it took since the check before it, so slow spots can be found and sped up.
-MAX_RUNTIME=234
+MAX_RUNTIME=235
 START=$(date +%s.%N)
 LAST=$START
 took() { local now; now=$(date +%s.%N); TOOK=$(awk -v a="$now" -v b="$LAST" 'BEGIN { printf "%.1f", a - b }'); LAST=$now; }
@@ -639,17 +639,43 @@ stop_apps() { # kills the probes and waits until their windows (also dialogs and
     for _ in $(seq 15); do [ "$(ev "$ours")" = 0 ] && break; sleep 0.2; done
 }
 MEM_A='{"org.snaptile.MemA": {frame: {x: 120, y: 90, width: 520, height: 360}}}'
+drag_title() { # drag_title <x> <y> <dx> <dy>: press at x,y (a title bar, an edge), move by dx,dy, let go: a change by the user
+    move "$1" "$2"; button PRESSED
+    move $(($1 + $3 / 2)) $(($2 + $4 / 2)); move $(($1 + $3)) $(($2 + $4))
+    sleep 0.3
+    button RELEASED
+}
 
 reset_places
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "an application with nothing remembered keeps its own size and place" '"[440,226,400,300]"' "$(frame_of mem-a)"
-place_window mem-a 120 90 520 360
+drag_title 842 528 120 60 # the bottom right corner: the user resizes the window
 close_window mem-a
-check "closing a window remembers its size and position, per application" '"org.snaptile.MemA=120,90,520,360"' "$PLACES"
+check "a window the user resized is remembered with its size and position, per application" '"org.snaptile.MemA=440,226,520,360"' "$PLACES"
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
-check "the application's next window opens with the same size and position" '"[120,90,520,360]"' "$(frame_of mem-a)"
+check "the application's next window opens with the same size and position" '"[440,226,520,360]"' "$(frame_of mem-a)"
+close_window mem-a # else GNOME would move the next window aside, off its default place
 start_app mem-b PROBE_APP_ID=org.snaptile.MemB
 check "a second application is not affected" '"[440,226,400,300]"' "$(frame_of mem-b)"
+stop_apps
+
+# Only a change by the user is saved (ADR 0020): a window that is opened, put elsewhere by
+# something else (here Mutter) and closed again changes nothing remembered.
+set_places "$MEM_A"
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+place_window mem-a 10 40 300 300
+close_window mem-a
+check "a window opened and closed without the user changing it changes nothing remembered" '"org.snaptile.MemA=120,90,520,360"' "$PLACES"
+stop_apps
+
+# The opening size of the first window follows its application resizing it (ADR 0015), but never
+# over a change the user made since: here the user moves the second window, of the same size.
+reset_places
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA PROBE_LATER=1
+drag_title 678 278 0 100 # the title bar of the second window, opened 1 cm from the first
+MOVED=$(ev "$PLACES")
+place_window mem-a 50 100 500 400 # the first window gets another size, not from the user
+check "the opening size no longer follows once the user moved another window of the application" "$MOVED" "$PLACES"
 stop_apps
 
 echo "  Window memory: windows that count, and windows that do not"
@@ -737,15 +763,9 @@ start_app mem-a PROBE_APP_ID=org.snaptile.MemA PROBE_MAXIMIZE=1
 check "SnapTile's place wins against an application that maximises itself" '"[120,90,520,360]"' "$(frame_of mem-a)"
 stop_apps
 
-echo "  Window memory: saved when a move or resize ends, last action wins, saved when the extension is disabled"
+echo "  Window memory: saved when a move or resize ends, never on close or disable (ADR 0020)"
 # Windows are put in place through Mutter (no grab, so nothing is saved by that), then moved and
 # resized with the virtual pointer on the title bar and on the corner, like a user.
-drag_title() { # drag_title <x> <y> <dx> <dy>: press at x,y on a title bar, move by dx,dy, let go
-    move "$1" "$2"; button PRESSED
-    move $(($1 + $3 / 2)) $(($2 + $4 / 2)); move $(($1 + $3)) $(($2 + $4))
-    sleep 0.3
-    button RELEASED
-}
 reset_places
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA PROBE_SECOND=1
 place_window mem-a 50 100 400 300
@@ -756,7 +776,7 @@ check "a move is saved as soon as it ends, the window stays open" '"org.snaptile
 drag_title 800 114 0 100
 check "a later move of another window of the application is saved" '"org.snaptile.MemA=600,200,400,300"' "$PLACES"
 close_window mem-a
-check "closing the older window does not undo the newer move of the other window" '"org.snaptile.MemA=600,200,400,300"' "$PLACES"
+check "closing a window saves nothing: the later move of the other window stays" '"org.snaptile.MemA=600,200,400,300"' "$PLACES"
 drag_title 1002 502 60 50
 check "a resize is saved as soon as it ends" '"org.snaptile.MemA=600,200,460,350"' "$PLACES"
 close_window mem-a-2
@@ -768,12 +788,9 @@ start_app mem-a PROBE_APP_ID=org.snaptile.MemA PROBE_SECOND=1
 place_window mem-a 50 100 400 300
 place_window mem-a-2 600 100 400 300
 ev "$(titled mem-a)[0].activate(global.get_current_time()), 1" >/dev/null
+BEFORE=$(ev "$PLACES") # the opening size of whichever window showed first
 ev "$DISABLE" >/dev/null
-check "disabling saves the open windows, the one used last wins (first window)" '"org.snaptile.MemA=50,100,400,300"' "$PLACES"
-ev "$ENABLE" >/dev/null
-ev "$(titled mem-a-2)[0].activate(global.get_current_time()), 1" >/dev/null
-ev "$DISABLE" >/dev/null
-check "disabling saves the open windows, the one used last wins (second window)" '"org.snaptile.MemA=600,100,400,300"' "$PLACES"
+check "disabling saves nothing of the open windows, they were not changed by the user" "$BEFORE" "$PLACES"
 ev "$ENABLE" >/dev/null
 stop_apps
 
@@ -840,7 +857,7 @@ reset_places
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 place_window mem-a 50 100 520 360
 drag_title 250 114 -247 286
-reload_extension # SnapTile stops, saving the window, and starts again with the window in its Tile
+reload_extension # SnapTile stops (saving nothing) and starts again with the window in its Tile
 check "a window already in a Tile when SnapTile starts is recorded as tiled in it" '"left"' "$(tile_of mem-a)"
 reload_extension
 check "a restart does not lose the Tile or the size from before tiling" '"org.snaptile.MemA=left 0,32,640,688 520x360"' "$KINDS"
@@ -863,7 +880,7 @@ place_window mem-a 50 100 400 300
 drag_title 250 114 390 -111 # the pointer ends in the top Edge zone: the whole-screen Tile
 check "a window dropped into the whole-screen Tile fills the work area" '"[3,35,1274,682]"' "$(frame_of mem-a)"
 close_window mem-a
-check "closing it in the whole-screen Tile remembers that Tile" '"org.snaptile.MemA=full 0,32,1280,688 400x300"' "$KINDS"
+check "the drop into the whole-screen Tile is remembered as that Tile, closing keeps it" '"org.snaptile.MemA=full 0,32,1280,688 400x300"' "$KINDS"
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "it reopens in the whole-screen Tile" '"[3,35,1274,682]"' "$(frame_of mem-a)"
 check "the whole-screen Tile is a Tile, not the maximised state" '"false|full"' "[$(titled mem-a)[0].is_maximized(), $(tile_of mem-a)].join('|')"
@@ -872,8 +889,10 @@ stop_apps
 set_places '{"org.snaptile.MemA": {frame: {x: 120, y: 90, width: 520, height: 360}}}'
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 ev "$(titled mem-a)[0].maximize(), 1" >/dev/null
+await_true "$(titled mem-a)[0].get_frame_rect().width === 1280"
+await_true "($KINDS).includes('maximized')"
+check "maximising a window is saved at once, with the flag and the free size" '"org.snaptile.MemA=maximized 0,32,1280,688 520x360"' "$KINDS"
 close_window mem-a
-check "closing a window maximised with the window button remembers the flag and the free size" '"org.snaptile.MemA=maximized 0,32,1280,688 520x360"' "$KINDS"
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "the application's next window reopens maximised" '"true|[0,32,1280,688]"' "[$(titled mem-a)[0].is_maximized(), $(frame_of mem-a)].join('|')"
 stop_apps
@@ -896,9 +915,9 @@ reset_places
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 press_with $SUPER $LEFT
 await_true "$(tile_of mem-a) === 'left'"
-check "a window put into GNOME's half does not make the half its opening size" '"org.snaptile.MemA=440,226,400,300"' "$PLACES"
-close_window mem-a
-check "closing it in GNOME's half remembers SnapTile's left Tile and keeps the free size" '"org.snaptile.MemA=left 0,32,640,688 400x300"' "$KINDS"
+check "a window put into GNOME's half is saved at once as SnapTile's left Tile, the half is not taken for its free size" '"org.snaptile.MemA=left 0,32,640,688 400x300"' "$KINDS"
+press_ctrl $RIGHT
+check "a Third shortcut is saved at once" '"org.snaptile.MemA=third-3 854,32,426,688 400x300"' "$KINDS"
 stop_apps
 
 # Resizing a window that sits in a Tile is not a free resize.
@@ -954,15 +973,15 @@ start_app mem-a PROBE_APP_ID=org.snaptile.MemA PROBE_LATER=1 PROBE_MAXIMIZE=1
 check "a second window that maximises itself ends up free, at the offset, not maximised" '"false|[158,128,520,360]"' "[$(titled mem-a-2)[0].is_maximized(), $(frame_of mem-a-2)].join('|')"
 stop_apps
 
-echo "  Window memory: a tiled window is saved when the extension is disabled"
+echo "  Window memory: a tiled window is not saved when the extension is disabled"
 set_places "$LEFT_TILE"
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 # Another application's place is stored behind the extension's back (an empty text would count as
-# a clear): the extension follows, so only saving the open window can bring the Tile back.
+# a clear): the extension follows, and only saving the open window could bring the Tile back.
 store_places '{"org.snaptile.MemB": {frame: {x: 5, y: 40, width: 300, height: 200}}}'
 check "the stored places no longer hold the window's Tile" '"org.snaptile.MemB=free 5,40,300,200 -"' "$KINDS"
 ev "$DISABLE" >/dev/null
-check "disabling saves the open tiled window with its Tile and earlier size" '"org.snaptile.MemB=free 5,40,300,200 -;org.snaptile.MemA=left 0,32,640,688 520x360"' "$KINDS"
+check "disabling does not save the open tiled window" '"org.snaptile.MemB=free 5,40,300,200 -"' "$KINDS"
 ev "$ENABLE" >/dev/null
 stop_apps
 
@@ -978,11 +997,11 @@ gsettings set org.gnome.mutter dynamic-workspaces true
 reset_places
 # With dynamic workspaces a second one is there only while the first one holds a window.
 start_app keep PROBE_APP_ID=org.snaptile.Keep
-on_ws 1
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 place_window mem-a 200 120 520 360
+ev "$(titled mem-a)[0].change_workspace_by_index(1, false), 1" >/dev/null # the user moves it to workspace 2
+check "moving a window to another workspace is saved at once" 1 "JSON.parse($MEM.get_string('places'))['org.snaptile.MemA'].workspace"
 close_window mem-a
-check "closing a window on workspace 2 remembers that workspace" 1 "JSON.parse($MEM.get_string('places'))['org.snaptile.MemA'].workspace"
 on_ws 0
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 MEM_A_SPOTS="JSON.stringify($(titled mem-a).map(w => w.get_workspace()?.index() ?? null)) + ' ' + $WS.get_active_workspace_index()"
@@ -1171,7 +1190,7 @@ reset_places
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 place_window mem-a 1380 100 500 400
 close_window mem-a
-check "closing a window on the second monitor remembers that monitor and the place on it" "\"$SECOND_ID@100,100\"" "$MONITOR_OF"
+check "a window on the second monitor is remembered with that monitor and the place on it" "\"$SECOND_ID@100,100\"" "$MONITOR_OF"
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "the application's next window reopens on the second monitor" '"[1380,100,500,400]"' "$(frame_of mem-a)"
 # A save while Mutter has not told the monitors' names (after a start, after a change of the
@@ -1185,7 +1204,7 @@ await_true "$MONITOR_OF === '$SECOND_ID@120,150'"
 check "once Mutter has answered, the waiting save stores the monitor and the place on it" "\"$SECOND_ID@120,150\"" "$MONITOR_OF"
 place_window mem-a 1420 170 500 400
 ev "$OBJ._monitorSizes._idByPosition.clear(), 1" >/dev/null # the names are not known
-close_window mem-a
+ev "$OBJ._windowMemory._saveAfterGrab($(titled mem-a)[0]), 1" >/dev/null # as when a move ends
 check "a save that cannot name the monitor keeps the monitor remembered before" "\"$SECOND_ID@140,170\"" "$MONITOR_OF"
 stop_apps
 set_places '{"org.snaptile.MemA": {frame: {x: 1280, y: 0, width: 512, height: 768}, tile: "left", monitor: "'"$SECOND_ID"'"}}'
