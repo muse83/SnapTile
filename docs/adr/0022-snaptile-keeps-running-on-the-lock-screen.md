@@ -40,6 +40,10 @@ disabling from saving anything, but every lock still:
 
 - Locking and unlocking, and suspend, leave the window memory and the tiled windows as they were.
 - A window opened while the screen is locked is placed at once; it is shown on unlock.
+- The ticket listed drag-to-snap and anything visible among what to switch off while locked, in
+  case the guidelines required it. They require only the keyboard handling, so drag-to-snap and
+  the Window look keep running (nothing can be dragged on the lock screen). Switching them off
+  too while locked would be a separate ticket, if the maintainer wants it.
 - The extensions.gnome.org review will ask about `unlock-dialog`; `docs/release.md` lists it with
   the reasons.
 - The smoke test locks by the session mode change the screen shield makes

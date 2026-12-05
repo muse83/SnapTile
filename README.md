@@ -21,7 +21,9 @@ frame shows where it will go, and on release the window snaps there.
   position, Tile or maximised, and the monitor), on the workspace you are on. Optionally each
   workspace keeps its own place per application. A second window opens slightly offset from the
   first. Dialogs are left alone. Switch it off, clear it, or clear it and close all windows in
-  the extension's preferences (each asks first).
+  the extension's preferences (each asks first). Locking the screen or suspending changes
+  nothing: SnapTile keeps running on the lock screen, with its keyboard shortcuts switched off
+  there.
 - **Window look**: rounded corners and no shadow for tiled and floating windows alike, and a
   small margin around tiled windows (they are made smaller by it, so nothing is hidden). This
   includes windows GNOME puts into the left or right half with Super+Left/Right; maximised
