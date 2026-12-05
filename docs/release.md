@@ -26,5 +26,8 @@
 - **Mutter D-Bus call**: `GetCurrentState` on the session bus to learn monitor sizes and ids.
   Read-only, no other bus calls.
 - **Notification**: shown while GNOME's own edge tiling is on. No other notifications.
+- **`unlock-dialog` session mode** (ADR 0022): SnapTile keeps running on the lock screen because
+  the window memory loses its state and misplaces windows otherwise. The Third shortcuts are
+  removed while locked; `disable()` has the required comment.
 - **No subprocesses, no network, no files outside the extension's settings.**
 - **Licence**: GPL-3.0-or-later, SPDX header in every source file.

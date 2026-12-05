@@ -2,7 +2,8 @@
 
 Status: accepted (2026-12-04, maintainer decision while settling the workspace setting).
 Replaces "When it is saved" and the closing rules of ADR 0007, and the parts of ADR 0015, ADR 0016
-and ADR 0019 that rely on saving on close or disable.
+and ADR 0019 that rely on saving on close or disable. A screen lock no longer disables SnapTile
+(ADR 0022, 2026-12-05).
 
 ## Problem
 

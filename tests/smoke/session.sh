@@ -5,10 +5,10 @@ set -u
 SHELL_LOG=/tmp/smoke-shell.log
 FAILS=0
 
-# Maximum runtime of the whole run in seconds (see CLAUDE.md): 242 now, one more for every new
+# Maximum runtime of the whole run in seconds (see CLAUDE.md): 247 now, one more for every new
 # check. The run fails when it takes longer. A single check has no limit of its own; each one
 # prints how long it took since the check before it, so slow spots can be found and sped up.
-MAX_RUNTIME=242
+MAX_RUNTIME=247
 START=$(date +%s.%N)
 LAST=$START
 took() { local now; now=$(date +%s.%N); TOOK=$(awk -v a="$now" -v b="$LAST" 'BEGIN { printf "%.1f", a - b }'); LAST=$now; }
@@ -608,11 +608,15 @@ frame_of() { # frame_of <title>: JS for the frame rectangle of that window, or n
 MEM_PIDS=()
 await_true() { for _ in $(seq 80); do [ "$(ev "$1")" = true ] && return; sleep 0.1; done; } # await_true <js expression>: at most 8 s
 MEM_TITLES=()
-start_app() { # start_app <title> <ENV=value>...: a probe window, ready once its frame has settled
+launch_app() { # launch_app <title> <ENV=value>...: starts a probe window and does not wait for it
     local title=$1; shift
     env PROBE_TITLE="$title" "$@" WAYLAND_DISPLAY=wayland-0 python3 "$(dirname "$0")/probe-window.py" >"/tmp/smoke-memory-$title.log" 2>&1 &
     MEM_PIDS+=($!)
     MEM_TITLES+=("$title")
+}
+start_app() { # start_app <title> <ENV=value>...: a probe window, ready once its frame has settled
+    local title=$1; shift
+    launch_app "$title" "$@"
     await_settled "$title"
     # Probes that do something on their own a moment after they appeared: wait for what they do.
     case " $* " in *" PROBE_SECOND="*) await_settled "$title-2" ;; esac
@@ -983,6 +987,37 @@ check "the stored places no longer hold the window's Tile" '"org.snaptile.MemB=f
 ev "$DISABLE" >/dev/null
 check "disabling does not save the open tiled window" '"org.snaptile.MemB=free 5,40,300,200 -"' "$KINDS"
 ev "$ENABLE" >/dev/null
+stop_apps
+
+echo "  Window memory: locking the screen (also on suspend) changes nothing (ADR 0022)"
+# The headless shell has no lock screen; locking is the session mode change GNOME makes for it,
+# which is what switches extensions off and on. The test helper keeps running while locked.
+LOCK="(Main.sessionMode.pushMode('unlock-dialog'), 1)"
+UNLOCK="(Main.sessionMode.popMode('unlock-dialog'), 1)"
+set_places "$MEM_A"
+start_app mem-b PROBE_APP_ID=org.snaptile.MemB
+# The application makes its window as large as the work area itself: free, exactly where the
+# whole-screen Tile puts a window, and no change by the user.
+place_window mem-b 3 35 1274 682
+# Two windows of one application; the user moves the first (at 120,90), the second stays at its offset.
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA PROBE_SECOND=1
+drag_title 140 104 100 150
+BEFORE=$(ev "$PLACES")
+ev "$LOCK" >/dev/null
+# GNOME keeps a removed shortcut in its list with no mode it works in (Shell.ActionMode.NONE, 0).
+check "the Third shortcuts are switched off while the screen is locked" 0 "Main.wm._allowedKeybindings['tile-left-third'] ?? 0"
+close_window mem-a
+close_window mem-a-2
+# A window opened while locked is not shown, so wait for it to have a frame, not to be shown.
+launch_app mem-a PROBE_APP_ID=org.snaptile.MemA
+await_true "$(frame_of mem-a) === '[220,240,520,360]'"
+check "a window opened while the screen is locked gets the place the user moved the application's window to before" '"[220,240,520,360]"' "$(frame_of mem-a)"
+ev "$UNLOCK" >/dev/null
+check "locking and unlocking change nothing remembered" "$BEFORE" "$PLACES"
+check "after unlocking, a free window as large as the work area is not taken for the whole-screen Tile" null "$(tile_of mem-b)"
+ev "$(titled mem-a)[0].activate(global.get_current_time()), 1" >/dev/null
+press_ctrl $LEFT
+check "after unlocking, the Third shortcuts work again" '"[3,35,421,682]"' "$(frame_of mem-a)"
 stop_apps
 
 echo "  Window memory: workspaces, same on all of them or per workspace (ADR 0021)"
