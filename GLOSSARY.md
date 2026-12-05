@@ -17,7 +17,8 @@ the one saved last on any workspace ("same on all workspaces", the default), or 
 own workspace ("per workspace"; a workspace without one gets nothing). A window always opens on
 the workspace the user is on (ADR 0021). Saved only when the user changes a
 window (moves, resizes, tiles, maximises it or moves it to another workspace), never when it
-closes or SnapTile is switched off (ADR 0020). Has a switch and a clear button in the
+closes or SnapTile is switched off (ADR 0020). A new window's place is held for 5 seconds
+against its application changing it on its own (ADR 0023). Has a switch and a clear button in the
 Extensions manager. Dialogs are never part of it.
 
 **Free size**:

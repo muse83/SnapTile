@@ -4,6 +4,7 @@
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {afterChange, awaitAnswer, holdPlace} from './placementHold.js';
 import {clearOfEdges} from './tileDecision.js';
 import {LOOK_TYPES} from './windowLook.js';
 
@@ -27,15 +28,19 @@ const MAX_CORRECTIONS = 3;
  * left the maximised state, and after place(), through which the window memory puts a free
  * window at its remembered place. Any new size or place ends the wait, also one that is not
  * what was asked for (an application that keeps its size, a terminal on its character grid).
+ *
+ * The place given by place() is held for a short time (ADR 0023): an application that starts cold
+ * may change its window's size or place on its own after it answered, and is then put back there.
  */
 export class FreeMargin {
     constructor(monitorSizes, tiledWindows) {
         this._monitorSizes = monitorSizes;
         this._tiledWindows = tiledWindows;
         this._monitorSizes.watch(() => this._checkAll());
-        // window -> {ids, shown, held, idleId, maximized, awaited, corrections}; awaited is
+        // window -> {ids, shown, held, idleId, maximized, awaited, corrections, hold}; awaited is
         // whether a new frame is on its way (after place() or an unmaximise); corrections counts
-        // the times the window was pulled in since the user last touched it.
+        // the times the window was pulled in since the user last touched it; hold is the place
+        // given by place() while it is held (placementHold.js), else null.
         this._windows = new Map();
         this._signals = [];
         this._enabled = false;
@@ -73,13 +78,22 @@ export class FreeMargin {
 
     /**
      * Puts a free window at `rect` ({x, y, width, height}), pulled in where it would come closer
-     * to an edge of the work area than the margin, and leaves it alone until it is there.
+     * to an edge of the work area than the margin, and leaves it alone until it is there. The
+     * place is then held for a short time (ADR 0023).
      */
     place(window, rect) {
         const monitor = monitorOf(rect) ?? window.get_monitor();
         const wanted = monitor < 0 ? null : clearOfEdges(rect, workAreaOf(monitor),
             this._monitorSizes.lookOf(monitor).margin);
         const frame = wanted ?? rect;
+        const entry = this._windows.get(window);
+        if (entry)
+            entry.hold = holdPlace(frame, plainRect(window.get_frame_rect()), nowMs());
+        this._request(window, frame);
+    }
+
+    // Asks for `frame` and leaves the window alone until it has a new one.
+    _request(window, frame) {
         const entry = this._windows.get(window);
         if (entry && !sameRect(frame, window.get_frame_rect()))
             entry.awaited = true;
@@ -92,7 +106,7 @@ export class FreeMargin {
             return;
         const entry = {
             ids: [], shown, held: false, idleId: 0, maximized: isMaximizedOrHalf(window),
-            awaited: false, corrections: 0,
+            awaited: false, corrections: 0, hold: null,
         };
         const arrived = () => {
             entry.awaited = false;
@@ -144,6 +158,7 @@ export class FreeMargin {
         entry.held = held;
         entry.awaited = false;
         entry.corrections = 0;
+        entry.hold = null; // the user's place from now on
         this._schedule(window);
     }
 
@@ -162,11 +177,33 @@ export class FreeMargin {
             return;
         entry.idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, () => {
             entry.idleId = 0;
-            if (!entry.held && !entry.awaited && entry.corrections < MAX_CORRECTIONS &&
-                this._isFree(window) && this._keepMargin(window))
-                entry.corrections++;
+            this._putBackOrKeepMargin(window, entry);
             return GLib.SOURCE_REMOVE;
         });
+    }
+
+    // Puts a held window back at its place if its application moved it on its own, else pulls it
+    // in where it is too close to an edge.
+    _putBackOrKeepMargin(window, entry) {
+        if (entry.held || entry.awaited)
+            return;
+        if (!this._isFree(window)) {
+            entry.hold = null; // tiled, maximised or full screen: no longer the place it was given
+            return;
+        }
+        if (entry.hold) {
+            const {hold, putBack} = afterChange(entry.hold, plainRect(window.get_frame_rect()), nowMs());
+            entry.hold = hold;
+            if (putBack) {
+                this._request(window, hold.target);
+                return;
+            }
+        }
+        if (entry.corrections < MAX_CORRECTIONS && this._keepMargin(window)) {
+            entry.corrections++;
+            if (entry.hold)
+                entry.hold = awaitAnswer(entry.hold);
+        }
     }
 
     // Pulls the window in where it is too close to an edge; whether it had to.
@@ -211,6 +248,14 @@ function monitorOf(rect) {
     const index = Main.layoutManager.monitors.findIndex(m =>
         cx >= m.x && cx < m.x + m.width && cy >= m.y && cy < m.y + m.height);
     return index < 0 ? null : index;
+}
+
+function plainRect({x, y, width, height}) {
+    return {x, y, width, height};
+}
+
+function nowMs() {
+    return GLib.get_monotonic_time() / 1000;
 }
 
 function sameRect(a, b) {

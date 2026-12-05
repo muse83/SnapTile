@@ -6,6 +6,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import {afterChange, awaitAnswer, holdPlace} from './placementHold.js';
 import {anchoredOrigin, decideTile, insetRect, tileOfFrame, tileRect} from './tileDecision.js';
 import {TilePreview} from './tilePreview.js';
 
@@ -20,7 +21,8 @@ const POLL_INTERVAL_MS = 30;
  * Everything it creates itself (signals, timer, preview) is removed by destroy().
  *
  * The window memory puts a reopened window into its Tile through snapWindow(), the same path a
- * drop takes, but with the earlier size it remembered (or none) instead of the current one.
+ * drop takes, but with the earlier size it remembered (or none) instead of the current one, and
+ * has the Tile held for a short time against the application changing the window (ADR 0023).
  * It also tells, through setDefaultSizeSource(), the free size an application is known to have
  * (ADR 0015): a window that leaves a Tile without a size of its own gets that one. And it tells,
  * through setSnapListener(), when snapToTile() put a window into a Tile, which only the user does
@@ -31,7 +33,9 @@ export class DragSnap {
         this._tiledWindows = tiledWindows;
         this._monitorSizes = monitorSizes;
         this._preview = new TilePreview();
-        this._tracked = new Map(); // window id -> {window, unmanagedId, sizeChangedId}
+        // window id -> {window, unmanagedId, changedIds, idleId, hold}: changedIds and idleId follow
+        // the window's frame while it is tiled, hold is the Tile's frame while it is held.
+        this._tracked = new Map();
         this._drag = null; // {window, state, sourceId} while a move is running
         this._signals = [];
         this._defaultSizeOf = () => null;
@@ -73,7 +77,7 @@ export class DragSnap {
         this._stopPolling();
         this._preview.destroy();
         for (const entry of this._tracked.values()) {
-            this._stopAnchoring(entry);
+            this._stopFollowingFrame(entry);
             entry.window.disconnect(entry.unmanagedId);
         }
         this._tracked.clear();
@@ -161,16 +165,20 @@ export class DragSnap {
      * @param {?{width: number, height: number}} sizeBefore the size to give back when the
      *   window is dragged out of the Tile; null if the window has none of its own, it then gets
      *   the free size its application is known to have, and if there is none it keeps its own
+     * @param {boolean} [options.hold] whether to put the window back into the Tile when its
+     *   application changes it on its own shortly after (placementHold.js), for a new window
      */
-    snapWindow(window, {rect, workArea, tile, monitor}, sizeBefore) {
+    snapWindow(window, {rect, workArea, tile, monitor}, sizeBefore, {hold = false} = {}) {
         this._tiledWindows.tile(window.get_id(), tile, sizeBefore ?? this._defaultSizeOf(window), rect);
         const entry = this._track(window);
 
         const {margin} = this._monitorSizes.lookOf(monitor);
         const frame = insetRect(rect, margin);
         const room = insetRect(workArea, margin);
+        this._stopFollowingFrame(entry);
         if (isMaximizedOrHalf(window))
             window.unmaximize();
+        entry.hold = hold ? holdPlace(frame, plainRect(window.get_frame_rect()), nowMs()) : null;
         window.move_resize_frame(true, frame.x, frame.y, frame.width, frame.height);
         // A window with a minimum size larger than the Tile ends up bigger than asked for,
         // and Mutter then leaves it where the drag put it. So hang a window that is too big
@@ -178,18 +186,46 @@ export class DragSnap {
         // work area pulled in by the margin: right away, when the size is already final, and
         // again whenever the size changes, until it is dragged out or the extension is
         // disabled. No guess about how long that takes.
-        this._stopAnchoring(entry);
+        const fits = current => current.width <= frame.width && current.height <= frame.height;
         const anchor = () => {
             if (isMaximizedOrHalf(window) || window.is_fullscreen())
                 return;
             const current = window.get_frame_rect();
-            if (current.width <= frame.width && current.height <= frame.height)
+            if (fits(current))
                 return;
             const origin = anchoredOrigin(frame, current, room);
-            if (origin.x !== current.x || origin.y !== current.y)
+            if (origin.x !== current.x || origin.y !== current.y) {
                 window.move_frame(true, origin.x, origin.y);
+                if (entry.hold)
+                    entry.hold = awaitAnswer(entry.hold); // SnapTile's own request, not the application's
+            }
         };
-        entry.sizeChangedId = window.connect('size-changed', anchor);
+        // A held window whose application changed it on its own is put back into the Tile first;
+        // otherwise (and once the hold is over) only one that is too big is hung at the corner.
+        // A window that has not fitted into the Tile yet is left to the hanging: its own minimum
+        // size keeps it bigger, and the hanging moves it before it answers. One that did fit and
+        // grew later is put back. Not inside Mutter's own handling of the change, and once for a
+        // size and place change.
+        const afterFrameChange = () => {
+            entry.idleId = 0;
+            if (entry.hold && (isMaximizedOrHalf(window) || window.is_fullscreen()))
+                entry.hold = null;
+            if (entry.hold && (fits(window.get_frame_rect()) || (entry.hold.answer && fits(entry.hold.answer)))) {
+                const result = afterChange(entry.hold, plainRect(window.get_frame_rect()), nowMs());
+                entry.hold = result.hold;
+                if (result.putBack) {
+                    window.move_resize_frame(true, frame.x, frame.y, frame.width, frame.height);
+                    return GLib.SOURCE_REMOVE;
+                }
+            }
+            anchor();
+            return GLib.SOURCE_REMOVE;
+        };
+        const changed = () => {
+            if (!entry.idleId)
+                entry.idleId = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, afterFrameChange);
+        };
+        entry.changedIds = [window.connect('size-changed', changed), window.connect('position-changed', changed)];
         anchor();
     }
 
@@ -235,11 +271,14 @@ export class DragSnap {
         return plainRect(Main.layoutManager.getWorkAreaForMonitor(window.get_monitor()));
     }
 
-    _stopAnchoring(entry) {
-        if (entry.sizeChangedId) {
-            entry.window.disconnect(entry.sizeChangedId);
-            entry.sizeChangedId = 0;
+    _stopFollowingFrame(entry) {
+        entry.changedIds.forEach(id => entry.window.disconnect(id));
+        entry.changedIds = [];
+        if (entry.idleId) {
+            GLib.source_remove(entry.idleId);
+            entry.idleId = 0;
         }
+        entry.hold = null;
     }
 
     /** Gives a tiled window its earlier size back when it is dragged out of the Tile. */
@@ -264,7 +303,7 @@ export class DragSnap {
         const id = window.get_id();
         if (!this._tracked.has(id)) {
             const unmanagedId = window.connect('unmanaged', () => this._untrack(window));
-            this._tracked.set(id, {window, unmanagedId, sizeChangedId: 0});
+            this._tracked.set(id, {window, unmanagedId, changedIds: [], idleId: 0, hold: null});
         }
         return this._tracked.get(id);
     }
@@ -274,7 +313,7 @@ export class DragSnap {
         const id = window.get_id();
         const entry = this._tracked.get(id);
         if (entry) {
-            this._stopAnchoring(entry);
+            this._stopFollowingFrame(entry);
             window.disconnect(entry.unmanagedId);
             this._tracked.delete(id);
         }
@@ -304,4 +343,8 @@ function isTileable(window, {allowMaximized = false} = {}) {
 
 function plainRect({x, y, width, height}) {
     return {x, y, width, height};
+}
+
+function nowMs() {
+    return GLib.get_monotonic_time() / 1000;
 }

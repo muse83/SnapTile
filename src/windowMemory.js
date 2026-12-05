@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 muse83
 
 import Gio from 'gi://Gio';
+import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
@@ -15,6 +16,11 @@ const EXTENSIONS_APP_ID = 'org.gnome.Shell.Extensions';
 // Every grab that resizes a window, by mouse or keyboard (GNOME 50 and 51 name them alike).
 const RESIZE_OPS = new Set(Object.entries(Meta.GrabOp)
     .filter(([name]) => name.includes('RESIZING')).map(([, op]) => op));
+
+// How long after the end of a resize a size change of the window is taken as the application's
+// answer to it, in milliseconds (ADR 0023). A user who lets go right after the last pointer motion
+// ends the resize before the application has drawn the new size, so Mutter tells it only then.
+const RESIZE_ANSWER_MS = 1000;
 
 /**
  * Window memory (ADR 0007, ADR 0009, ADR 0010, ADR 0011, ADR 0012, ADR 0015, ADR 0016, ADR 0020,
@@ -61,7 +67,7 @@ export class WindowMemory {
         this._places = {};
         this._signals = [];
         // Every window watched until it closes: {ids, arriving, settled, unmaximizedId,
-        // resizedId, openingSizeId, openingSize, openingEntry, grab}. ids are the window's own
+        // resizedId, openingSizeId, openingSize, openingEntry, grab, answerId}. ids are the window's own
         // connections for its whole life; arriving marks a window created since enable that is
         // not placed yet, settled one whose placement is over, so a change of it is the user's
         // (ADR 0020); unmaximizedId is the wait for a window that maximised itself to say it has
@@ -70,7 +76,8 @@ export class WindowMemory {
         // application resizing its new window, openingSize the size and openingEntry the place it
         // last stored (see _rememberOpeningSize); grab is what the window was when the user took
         // hold of it, {free, size, op}, to tell a free resize (the only thing that replaces the
-        // application's free size, ADR 0016) from a move or a resize out of a Tile.
+        // application's free size, ADR 0016) from a move or a resize out of a Tile; answerId the
+        // wait for the size the application draws after a resize ended (ADR 0023).
         this._windows = new Map();
         // Saves that wait for the monitors' names, in order: functions that store the place.
         this._waiting = [];
@@ -226,7 +233,7 @@ export class WindowMemory {
             }),
         ];
         this._windows.set(window, {ids, arriving, settled: !arriving, unmaximizedId: 0, resizedId: 0,
-            openingSizeId: 0, openingSize: null, openingEntry: null, grab: null});
+            openingSizeId: 0, openingSize: null, openingEntry: null, grab: null, answerId: 0});
     }
 
     /** Removes every connection this class made to the window. */
@@ -239,6 +246,7 @@ export class WindowMemory {
         entry.unmaximizedId = 0;
         this._stopWaitingForNewFrame(window);
         this._stopFollowingOpeningSize(window);
+        this._stopWaitingForResizeAnswer(window);
     }
 
     /**
@@ -310,6 +318,7 @@ export class WindowMemory {
     _onGrabBegin(window, op) {
         this._stopFollowingOpeningSize(window);
         this._stopWaitingForNewFrame(window); // the end of the grab saves it
+        this._stopWaitingForResizeAnswer(window);
         const entry = this._windows.get(window);
         if (!entry)
             return;
@@ -332,6 +341,9 @@ export class WindowMemory {
      * handles the same signal first (it is enabled first) and records a snapped window as
      * tiled, so a drop into a Tile is saved as that Tile and not as a free place. The size is
      * saved as the application's free size only if a free window was resized (ADR 0016).
+     *
+     * After a resize the application may draw the last size only after the grab ended, so each
+     * size change in the next moment saves the window again (ADR 0023).
      */
     _saveAfterGrab(window, op) {
         const entry = this._windows.get(window);
@@ -339,12 +351,40 @@ export class WindowMemory {
             return;
         const grab = entry.grab;
         entry.grab = null;
-        let resized = false;
-        if (grab?.free && (RESIZE_OPS.has(op) || RESIZE_OPS.has(grab.op))) {
-            const {width, height} = window.get_frame_rect();
-            resized = width !== grab.size.width || height !== grab.size.height;
+        const resizing = RESIZE_OPS.has(op) || (grab !== null && RESIZE_OPS.has(grab.op));
+        const save = () => {
+            let resized = false;
+            if (grab?.free && resizing) {
+                const {width, height} = window.get_frame_rect();
+                resized = width !== grab.size.width || height !== grab.size.height;
+            }
+            this._saveChange(window, resized);
+        };
+        save();
+        if (resizing)
+            this._waitForResizeAnswer(window, save);
+    }
+
+    /** Runs `save` on each size change of the window in the moment after a resize ended. */
+    _waitForResizeAnswer(window, save) {
+        this._stopWaitingForResizeAnswer(window);
+        const entry = this._windows.get(window);
+        const end = GLib.get_monotonic_time() / 1000 + RESIZE_ANSWER_MS;
+        entry.answerId = window.connect('size-changed', () => {
+            if (GLib.get_monotonic_time() / 1000 > end) {
+                this._stopWaitingForResizeAnswer(window); // a later change is not the user's
+                return;
+            }
+            save();
+        });
+    }
+
+    _stopWaitingForResizeAnswer(window) {
+        const entry = this._windows.get(window);
+        if (entry?.answerId) {
+            window.disconnect(entry.answerId);
+            entry.answerId = 0;
         }
-        this._saveChange(window, resized);
     }
 
     /**
@@ -539,7 +579,8 @@ export class WindowMemory {
     /**
      * Carries out a placement. A Tile goes through the drag's snap path with the earlier size
      * that was remembered (or none): the window's current size is its application's own default
-     * and must not become "the size before tiling".
+     * and must not become "the size before tiling". A free place or a Tile is held for a short
+     * time against the application changing the window on its own (ADR 0023).
      */
     _put(window, placement) {
         switch (placement.kind) {
@@ -547,7 +588,7 @@ export class WindowMemory {
             this._freeMargin.place(window, placement.rect);
             break;
         case 'tile':
-            this._dragSnap.snapWindow(window, placement, placement.sizeBefore);
+            this._dragSnap.snapWindow(window, placement, placement.sizeBefore, {hold: true});
             break;
         case 'maximized':
             if (window.get_monitor() !== placement.monitor)

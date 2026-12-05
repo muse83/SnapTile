@@ -5,10 +5,10 @@ set -u
 SHELL_LOG=/tmp/smoke-shell.log
 FAILS=0
 
-# Maximum runtime of the whole run in seconds (see CLAUDE.md): 247 now, one more for every new
+# Maximum runtime of the whole run in seconds (see CLAUDE.md): 250 now, one more for every new
 # check. The run fails when it takes longer. A single check has no limit of its own; each one
 # prints how long it took since the check before it, so slow spots can be found and sped up.
-MAX_RUNTIME=247
+MAX_RUNTIME=250
 START=$(date +%s.%N)
 LAST=$START
 took() { local now; now=$(date +%s.%N); TOOK=$(awk -v a="$now" -v b="$LAST" 'BEGIN { printf "%.1f", a - b }'); LAST=$now; }
@@ -622,7 +622,8 @@ start_app() { # start_app <title> <ENV=value>...: a probe window, ready once its
     case " $* " in *" PROBE_SECOND="*) await_settled "$title-2" ;; esac
     case " $* " in *" PROBE_DIALOG="*) await_settled probe-dialog ;; esac
     case " $* " in *" PROBE_LATER="*) await_settled "$title-$(( $(sed -n 's/.*PROBE_LATER=\([0-9]*\).*/\1/p' <<<" $* ") + 1 ))" ;; esac
-    case " $* " in *" PROBE_RESIZE_LATER="*) await_true "$(titled "$title").some(w => w.get_frame_rect().width === $(sed -n 's/.*PROBE_RESIZE_LATER=\([0-9]*\)x.*/\1/p' <<<" $* "))" ;; esac
+    # SnapTile may put such a window back at once (ADR 0023), so wait for the probe's word, then for the frame.
+    case " $* " in *" PROBE_RESIZE_LATER="*) for _ in $(seq 40); do grep -q resized "/tmp/smoke-memory-$title.log" && break; sleep 0.1; done; await_settled "$title" ;; esac
     case " $* " in *" PROBE_FULLSCREEN="*) await_true "$(titled "$title").some(w => w.is_fullscreen())" ;; esac
 }
 close_window() { # close_window <title>: asks the window to close, like its close button, and waits until it is gone
@@ -630,6 +631,8 @@ close_window() { # close_window <title>: asks the window to close, like its clos
     for _ in $(seq 15); do [ "$(ev "$(titled "$1").length")" = 0 ] && break; sleep 0.2; done
 }
 place_window() { # place_window <title> x y w h: moves the window like the user would (through Mutter), and waits until it is there
+    # Not the application changing it: the hold of a new window's place (ADR 0023) must not put it back.
+    ev "(w => { const o = Main.extensionManager.lookup('$UUID').stateObj; const f = o._freeMargin._windows.get(w); if (f) f.hold = null; const t = o._dragSnap._tracked.get(w.get_id()); if (t) t.hold = null; })($(titled "$1")[0]), 1" >/dev/null
     ev "$(titled "$1")[0].move_resize_frame(true, $2, $3, $4, $5), 1" >/dev/null
     # The application takes the new frame a moment later, longer when the machine is busy; a drag
     # at the new place before that would miss the window.
@@ -1296,14 +1299,38 @@ start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "a Tile of the second monitor reopens in that Tile of the second monitor" '"[1283,3,506,762]"' "$(frame_of mem-a)"
 stop_apps
 
+# Remembered before the shell restarts, reopened after it (ADR 0023). The user lets go of a resize
+# right after the last pointer motion, before the application has drawn the new size.
+reset_places
+start_app mem-r PROBE_APP_ID=org.snaptile.MemR
+place_window mem-r 100 100 400 300
+move 502 402; button PRESSED; move 520 420; move 560 450; button RELEASED # the bottom right corner, no pause
+await_settled mem-r
+check "a resize let go of at once is saved with the size the window ends with" '"org.snaptile.MemR=100,100,458,348"' "$PLACES"
+close_window mem-r
+start_app mem-t PROBE_APP_ID=org.snaptile.MemT
+place_window mem-t 100 100 400 300
+drag_title 300 114 -297 286 # into the left Edge zone of the first monitor
+stop_apps
+
 kill $SHELL_PID 2>/dev/null
 wait $SHELL_PID 2>/dev/null
 SHELL_LOG_ONE=/tmp/smoke-shell-one.log
 start_shell "$SHELL_LOG_ONE" 1280x720
 SHELL_LOGS+=("$SHELL_LOG_ONE")
 ev "$ENABLE" >/dev/null
+# A shell starts in the overview, where no window counts as shown; the pointer's first click closes
+# it in the other shells. Without it every wait for a shown window would run out.
+ev "(Main.overview.hide(), 1)" >/dev/null
+await_true '!Main.overview.visible'
 check "the shell sees only the first monitor now" '"[[0,0,1280,720]]"' \
     'JSON.stringify(Main.layoutManager.monitors.map(m => [m.x, m.y, m.width, m.height]))'
+# Applications starting cold after a restart may resize their window once it showed (ADR 0023).
+start_app mem-r PROBE_APP_ID=org.snaptile.MemR PROBE_RESIZE_LATER=700x500
+check "after a restart, a free window keeps its remembered size although its application resized it" '"[100,100,458,348]"' "$(frame_of mem-r)"
+start_app mem-t PROBE_APP_ID=org.snaptile.MemT PROBE_RESIZE_LATER=500x400
+check "after a restart, a window reopens in its Tile although its application resized it" '"[3,35,634,682]"' "$(frame_of mem-t)"
+stop_apps
 set_places '{"org.snaptile.MemA": {frame: {x: 1380, y: 100, width: 500, height: 400}, monitor: "'"$SECOND_ID"'", offset: {x: 100, y: 100}}}'
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA
 check "with the second monitor gone, the window opens on the remaining one, inside its work area and margin" '"[777,100,500,400]"' "$(frame_of mem-a)"
