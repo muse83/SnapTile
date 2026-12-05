@@ -1,7 +1,8 @@
 # Every free window keeps the Window margin to the edges of the screen
 
 Status: accepted (2026-11-26, maintainer decision). Replaces the part of ADR 0017 that gave
-floating windows no margin.
+floating windows no margin. The place the window memory gives a new window is held for 5 seconds
+(ADR 0023, 2026-12-05).
 
 ## Problem
 

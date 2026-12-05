@@ -1,7 +1,8 @@
 # The free size changes only when the user resizes a free window
 
 Status: accepted (2026-10-30); saves on close and disable removed by ADR 0020, the rule itself
-unchanged. Refines ADR 0015, found when an application lost the size its
+unchanged; a resize is saved with the size the window ends with (ADR 0023, 2026-12-05).
+Refines ADR 0015, found when an application lost the size its
 first window had opened with, although the user had never resized it freely.
 
 ## Problem
