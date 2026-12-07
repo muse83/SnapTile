@@ -1,8 +1,9 @@
 # The free size changes only when the user resizes a free window
 
 Status: accepted (2026-10-30); saves on close and disable removed by ADR 0020, the rule itself
-unchanged; a resize is saved with the size the window ends with (ADR 0023, 2026-12-05); the whole-screen Tile
-is no longer told by the frame alone ("Telling the whole-screen Tile", 2026-12-07).
+unchanged; a resize is saved with the size the window ends with (ADR 0023, 2026-12-05); the
+whole-screen Tile is no longer told by the frame alone ("Telling the whole-screen Tile",
+2026-12-07).
 Refines ADR 0015, found when an application lost the size its
 first window had opened with, although the user had never resized it freely.
 
@@ -29,8 +30,9 @@ size the window happened to have at that moment. That size is often not the user
 - **Only one event replaces the Free size: the user finishes resizing a window that was free
   when they took hold of it.** Free means: in none of the 14 Tiles (told by the frame, because
   drag-to-snap has already let go of its record when a resize starts; for the whole-screen Tile
-  see below), not maximised, not in a GNOME half, not full screen. The resize must have changed the size. Moving, closing, tiling
-  and disabling never replace it, whatever size the window has then.
+  see below), not maximised, not in a GNOME half, not full screen. The resize must have changed
+  the size. Moving, closing, tiling and disabling never replace it, whatever size the window has
+  then.
 - **Everything else keeps the Free size and takes only the position.** A free window is stored
   at its position with the Free size already known; a tiled or maximised one with the known
   Free size as its size before tiling. The size before tiling a window keeps for itself (for
@@ -84,6 +86,14 @@ A window in the whole-screen Tile when SnapTile starts is recorded again by its 
   memory is off then. Such a window from the whole-screen Tile counts as free later on.
 - An application that puts its window back onto exactly the frame at which it was last taken out
   of the whole-screen Tile is taken for tiled until the next resize.
+
+The first two limits would need the record of tiled windows to survive a restart of SnapTile. That
+is not done and has no ticket.
+
+The smoke test covers a free window filling the work area, a resize out of the whole-screen Tile
+(also after taking hold without resizing) and the same after a restart of SnapTile. Cancelling
+with Escape and a tiled window that is maximised, dragged off and resized have no check of their
+own.
 
 ## Known limits (found in the review, not changed here)
 
