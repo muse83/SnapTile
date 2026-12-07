@@ -44,10 +44,12 @@ export default class SnapTilePreferences extends ExtensionPreferences {
             confirmClose.connect('response', (dialog, response) => {
                 if (response !== 'close')
                     return;
-                // The running extension closes the windows; whether it runs or not, the
-                // places are cleared here, so nothing depends on it being there.
-                settings.set_boolean('close-all-windows', true);
+                // Whether the extension runs or not, the places are cleared here, so nothing
+                // depends on it being there. Cleared first: a running extension closes the
+                // windows when asked, and by then it must have learnt of the clear.
                 clearPlaces();
+                settings.set_boolean('close-all-windows', true);
+                Gio.Settings.sync();
             });
             confirmClose.present(window);
         };

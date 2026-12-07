@@ -83,8 +83,9 @@ close or disable.
   resizes it (this replaces "stores its place anew when it closes" above). Reason: the clear
   must not be refilled by the windows open at that moment. The extension treats any change of
   the stored text to "nothing" as a clear, so a hand edit to an empty text does the same.
-- Closing all windows: the preferences window sets a request in the settings
-  (`close-all-windows`) and clears the places itself. The running extension answers the request
+- Closing all windows: the preferences window clears the places itself and then sets a request
+  in the settings (`close-all-windows`). This order since 2026-12-07: with the request first,
+  windows could be gone while the memory was still full. The running extension answers the request
   by asking every normal window to close the way its close button does (applications may ask
   about unsaved work or refuse; a window that stays open saves nothing as said above) and
   resets the request at once. The windows of the Extensions manager, which include the
