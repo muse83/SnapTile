@@ -19,7 +19,7 @@ export default class SnapTilePreferences extends ExtensionPreferences {
 
         const remember = new Adw.SwitchRow({
             title: 'Remember and place windows',
-            subtitle: 'Reopen windows where they were last closed. Switching off keeps what is remembered.',
+            subtitle: 'Reopen windows where you last put them. Switching off keeps what is remembered.',
         });
         settings.bind('enabled', remember, 'active', Gio.SettingsBindFlags.DEFAULT);
 

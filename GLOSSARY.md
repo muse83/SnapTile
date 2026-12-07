@@ -88,7 +88,8 @@ manager.
 The left or right half of the screen that a window gets from GNOME's own shortcuts Super+Left
 and Super+Right (Mutter sees it as maximised in one direction only). SnapTile turns such a
 window at once into its own left or right half Tile, so it gets the Window margin and the
-Window memory like any tiled window (ADR 0017). Maximised windows stay as they are, without
+Window memory like any tiled window (ADR 0017). One that is in a half already when SnapTile
+starts becomes the Tile too, but is not saved. Maximised windows stay as they are, without
 margin.
 _Avoid_: Tile (reserved for SnapTile's 14 areas) for the state GNOME puts the window in
 

@@ -98,3 +98,22 @@ close or disable.
 - Known limit of the clear button: the extension learns of the clear through a change signal,
   not in the same instant. A window that closes in that fraction of a second would write the
   old places back over the cleared text. Not guarded; the user can press the button again.
+
+## The spec is closed (2026-12-07)
+
+All tickets of the spec (issue #8) are done and the issue is closed. The spec was not rewritten:
+where it differs from what SnapTile does, the later decision records count.
+
+| The spec says | What holds now |
+|---|---|
+| Saved on close and on disable; closing does not overwrite a later save | Saved only when the user changes a window (ADR 0020) |
+| One place per application; the workspace is out of scope | One per application and workspace, with a setting for which one is read (ADR 0021) |
+| The preferences window has exactly the switch and the clear button | Also the per-workspace switch (ADR 0021) and the Third shortcuts switch (ADR 0014); the clear button asks first and can also close all windows |
+| The free size follows the window | Only a free resize by the user replaces it (ADR 0015, ADR 0016) |
+| The Window margin is purely visual | It is real space, for tiled and free windows (ADR 0017, ADR 0018) |
+| Windows open when SnapTile starts are not moved | The memory moves none, but the margin may pull a free window off an edge and a GNOME half becomes a Tile (ADR 0017, ADR 0018) |
+| A new window is placed once | Its place is held for 5 seconds against the application (ADR 0023) |
+| Nothing about the lock screen | SnapTile keeps running while the screen is locked (ADR 0022) |
+
+Still open, and in no ticket: ADR 0018 names a follow-up for telling a free window that is as
+large as the work area from one in the whole-screen Tile.

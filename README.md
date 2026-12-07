@@ -17,8 +17,10 @@ frame shows where it will go, and on release the window snaps there.
   preferences if you need Ctrl+Left and Ctrl+Right for jumping by word in your applications.
   Other keys can be set with gsettings (`tile-left-third`, `tile-middle-third`,
   `tile-right-third`).
-- **Window memory**: an application's next window reopens where the last one was (size,
-  position, Tile or maximised, and the monitor), on the workspace you are on. Optionally each
+- **Window memory**: an application's next window reopens where you last put one (size,
+  position, Tile or maximised, and the monitor), on the workspace you are on. A place is saved
+  only when you change a window (move, resize, tile, maximise or move it to another
+  workspace), never when it closes or SnapTile is switched on or off. Optionally each
   workspace keeps its own place per application. A second window opens slightly offset from the
   first. An application that resizes its new window on its own right after it opened (common
   on a cold start after login) is put back for a few seconds. Dialogs are left alone. Switch it
@@ -26,9 +28,10 @@ frame shows where it will go, and on release the window snaps there.
   first). Locking the screen or suspending changes nothing: SnapTile keeps running on the lock
   screen, with its keyboard shortcuts switched off there.
 - **Window look**: rounded corners and no shadow for tiled and floating windows alike, and a
-  small margin around tiled windows (they are made smaller by it, so nothing is hidden). This
-  includes windows GNOME puts into the left or right half with Super+Left/Right; maximised
-  windows have no margin.
+  small margin: a tiled window is made smaller by it on every side, so nothing is hidden, and a
+  floating window keeps it to the screen edges, top bar and dock. A window GNOME puts into the
+  left or right half with Super+Left/Right becomes SnapTile's half and counts like any tiled
+  window; maximised windows have no margin.
 
 ## Requirements
 
