@@ -314,8 +314,7 @@ export class WindowMemory {
     /**
      * The user took hold of a window to move or resize it. Notes what it is now: only a window
      * that is free (in no Tile, not maximised, not in a GNOME half) can have its size replaced
-     * by the user resizing it (ADR 0016). Drag-to-snap has already let go of a tiled window when
-     * a resize starts, so a Tile is told by the window's frame, as when SnapTile starts.
+     * by the user resizing it (ADR 0016).
      */
     _onGrabBegin(window, op) {
         this._stopFollowingOpeningSize(window);
@@ -328,14 +327,23 @@ export class WindowMemory {
         entry.grab = {free: this._isFree(window), size: {width, height}, op};
     }
 
-    /** Whether the window sits in no Tile and is not maximised, in a GNOME half or full screen. */
+    /**
+     * Whether the window the user just took hold of sits in no Tile and is not maximised, in a
+     * GNOME half or full screen. Drag-to-snap has dropped its record by now, so a Tile is told by
+     * the window's frame, as when SnapTile starts. Not the whole-screen Tile: a free window as
+     * large as the work area is pulled in by the margin to that very frame (ADR 0018), so
+     * drag-to-snap is asked what the window was.
+     */
     _isFree(window) {
-        if (isMaximizedOrHalf(window) || window.is_fullscreen() || this._tiledWindows.get(window.get_id()))
+        if (isMaximizedOrHalf(window) || window.is_fullscreen())
             return false;
         const monitor = window.get_monitor();
-        return monitor < 0 || tileOfFrame(plainRect(window.get_frame_rect()),
+        if (monitor < 0)
+            return true;
+        const tile = tileOfFrame(plainRect(window.get_frame_rect()),
             plainRect(Main.layoutManager.getWorkAreaForMonitor(monitor)),
-            this._monitorSizes.lookOf(monitor).margin) === null;
+            this._monitorSizes.lookOf(monitor).margin);
+        return tile === null || (tile === 'full' && !this._dragSnap.wasInFullTileAtGrab(window));
     }
 
     /**

@@ -5,10 +5,10 @@ set -u
 SHELL_LOG=/tmp/smoke-shell.log
 FAILS=0
 
-# Maximum runtime of the whole run in seconds (see CLAUDE.md): 255 now, one more for every new
+# Maximum runtime of the whole run in seconds (see CLAUDE.md): 259 now, one more for every new
 # check. The run fails when it takes longer. A single check has no limit of its own; each one
 # prints how long it took since the check before it, so slow spots can be found and sped up.
-MAX_RUNTIME=255
+MAX_RUNTIME=259
 START=$(date +%s.%N)
 LAST=$START
 took() { local now; now=$(date +%s.%N); TOOK=$(awk -v a="$now" -v b="$LAST" 'BEGIN { printf "%.1f", a - b }'); LAST=$now; }
@@ -962,6 +962,33 @@ drag_title 640 240 0 40
 drag_title 450 280 -447 120 # into the left Edge zone: the left half
 drag_title 642 400 100 0 # the right edge of the Tile
 check "resizing a window out of a Tile keeps the free size" '"org.snaptile.MemA=3,35,400,300"' "$PLACES"
+stop_apps
+
+# A free window as large as the work area is pulled in by the margin to exactly the frame of the
+# whole-screen Tile (ADR 0018). Only the record of tiled windows tells the two apart.
+set_places '{"org.snaptile.MemA": {frame: {x: 0, y: 32, width: 1280, height: 688}}}'
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+drag_title 1279 719 -200 -100 # the bottom right corner
+check "resizing a free window that opened as large as the work area replaces the free size" '"org.snaptile.MemA=3,35,1074,582"' "$PLACES"
+stop_apps
+
+into_full_tile() { # a fresh mem-a window with a free size of 400x300, dropped into the whole-screen Tile
+    reset_places
+    start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+    place_window mem-a 50 100 400 300
+    drag_title 250 114 390 -111
+}
+into_full_tile
+drag_title 1279 719 0 0 # takes hold of the corner and lets go without resizing
+drag_title 1279 719 -200 -100
+check "resizing a window out of the whole-screen Tile keeps the free size, also after taking hold of it without resizing" '"org.snaptile.MemA=3,35,400,300"' "$PLACES"
+stop_apps
+
+into_full_tile
+reload_extension # the record is gone, the window is recorded again by its frame
+check "a window in the whole-screen Tile when SnapTile starts is recorded as tiled in it" '"full"' "$(tile_of mem-a)"
+drag_title 1279 719 -200 -100
+check "resizing it out of the Tile then keeps the free size too" '"org.snaptile.MemA=3,35,400,300"' "$PLACES"
 stop_apps
 
 echo "  Window memory: a Tile is reached also by windows that fight it, and by those that do not fit"

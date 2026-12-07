@@ -1,7 +1,8 @@
 # The free size changes only when the user resizes a free window
 
 Status: accepted (2026-10-30); saves on close and disable removed by ADR 0020, the rule itself
-unchanged; a resize is saved with the size the window ends with (ADR 0023, 2026-12-05).
+unchanged; a resize is saved with the size the window ends with (ADR 0023, 2026-12-05); the whole-screen Tile
+is no longer told by the frame alone ("Telling the whole-screen Tile", 2026-12-07).
 Refines ADR 0015, found when an application lost the size its
 first window had opened with, although the user had never resized it freely.
 
@@ -27,8 +28,8 @@ size the window happened to have at that moment. That size is often not the user
 
 - **Only one event replaces the Free size: the user finishes resizing a window that was free
   when they took hold of it.** Free means: in none of the 14 Tiles (told by the frame, because
-  drag-to-snap has already let go of its record when a resize starts), not maximised, not in a
-  GNOME half, not full screen. The resize must have changed the size. Moving, closing, tiling
+  drag-to-snap has already let go of its record when a resize starts; for the whole-screen Tile
+  see below), not maximised, not in a GNOME half, not full screen. The resize must have changed the size. Moving, closing, tiling
   and disabling never replace it, whatever size the window has then.
 - **Everything else keeps the Free size and takes only the position.** A free window is stored
   at its position with the Free size already known; a tiled or maximised one with the known
@@ -58,6 +59,31 @@ size the window happened to have at that moment. That size is often not the user
 - A window the application resizes itself, or that the shell fitted to a smaller screen, no
   longer changes what the next window of the application gets.
 - Free sizes already damaged before this change stay as they are until a free resize.
+
+## Telling the whole-screen Tile (added 2026-12-07)
+
+A free window as large as the work area is pulled in by the margin to the very frame of the
+whole-screen Tile (ADR 0018). The frame alone took it for a tiled one, so resizing it did not
+replace the Free size. For this one Tile the frame is no longer enough:
+
+- Drag-to-snap notes at the start of each grab, before dropping its record, whether the window was
+  in the whole-screen Tile; the window memory asks it. A window whose frame has not changed since
+  such a grab (let go without resizing, or cancelled with Escape) still counts as in it. This note
+  is drag-to-snap's own bookkeeping and not part of the shared record (ADR 0008).
+- A window counts as in the whole-screen Tile only with that note **and** the Tile's frame. The
+  record alone is not enough: it outlives the Tile when a tiled window is maximised and then
+  dragged off.
+- The 13 partial Tiles are still told by the frame; nothing changes for them.
+
+A window in the whole-screen Tile when SnapTile starts is recorded again by its frame. Limits:
+
+- A free window as large as the work area that is open when SnapTile starts cannot be told from a
+  tiled one and is recorded in the whole-screen Tile: its first resize does not replace the Free
+  size.
+- Nothing is recorded for a window that is maximised when SnapTile starts, or when the window
+  memory is off then. Such a window from the whole-screen Tile counts as free later on.
+- An application that puts its window back onto exactly the frame at which it was last taken out
+  of the whole-screen Tile is taken for tiled until the next resize.
 
 ## Known limits (found in the review, not changed here)
 

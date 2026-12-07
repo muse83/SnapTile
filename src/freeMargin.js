@@ -4,7 +4,7 @@
 import GLib from 'gi://GLib';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {afterChange, awaitAnswer, holdPlace} from './placementHold.js';
+import {afterChange, awaitAnswer, holdPlace, sameRect} from './placementHold.js';
 import {clearOfEdges} from './tileDecision.js';
 import {LOOK_TYPES} from './windowLook.js';
 
@@ -256,8 +256,4 @@ function plainRect({x, y, width, height}) {
 
 function nowMs() {
     return GLib.get_monotonic_time() / 1000;
-}
-
-function sameRect(a, b) {
-    return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }

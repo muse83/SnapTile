@@ -46,6 +46,6 @@ export function awaitAnswer(hold) {
     return {...hold, answer: null};
 }
 
-function sameRect(a, b) {
+export function sameRect(a, b) {
     return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }

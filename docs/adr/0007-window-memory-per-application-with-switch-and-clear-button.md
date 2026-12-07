@@ -115,5 +115,5 @@ where it differs from what SnapTile does, the later decision records count.
 | A new window is placed once | Its place is held for 5 seconds against the application (ADR 0023) |
 | Nothing about the lock screen | SnapTile keeps running while the screen is locked (ADR 0022) |
 
-Still open, and in no ticket: ADR 0018 names a follow-up for telling a free window that is as
-large as the work area from one in the whole-screen Tile.
+The follow-up that ADR 0018 named, telling a free window that is as large as the work area from
+one in the whole-screen Tile, is done (ADR 0016, "Telling the whole-screen Tile").

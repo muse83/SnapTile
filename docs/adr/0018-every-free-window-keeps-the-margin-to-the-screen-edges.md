@@ -49,11 +49,8 @@ edge). The maintainer wants the spacing on every window, whether it has or ever 
   margin (it used to fill the work area exactly).
 - Telling "is this window in a Tile" by its frame (ADR 0017) gets harder: a free window as large
   as the work area or larger is pulled in to exactly the frame of the whole-screen Tile. The
-  window memory tells a free resize by the frame at the start of the resize (ADR 0016), so
-  resizing such a window does not replace its application's free size. This was already so for
-  a free window filling the work area exactly; it now happens to every window that opens that
-  large. Open: telling it apart needs the window memory to learn whether the window was in a
-  Tile before drag-to-snap lets go of it (a follow-up ticket).
+  window memory therefore also asks drag-to-snap whether the window was in the whole-screen Tile
+  when the user took hold of it (ADR 0016, "Telling the whole-screen Tile").
 - An application whose window opens as large as the work area or larger gets the work area
   pulled in by the margin as its free size (ADR 0015 follows the size a new window settles on).
 - The pure rule lives in `clearOfEdges` in `tileDecision.js` and is unit tested; the smoke test

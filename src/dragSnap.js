@@ -6,7 +6,7 @@ import GLib from 'gi://GLib';
 import Meta from 'gi://Meta';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import {afterChange, awaitAnswer, holdPlace} from './placementHold.js';
+import {afterChange, awaitAnswer, holdPlace, sameRect} from './placementHold.js';
 import {anchoredOrigin, decideTile, insetRect, tileOfFrame, tileRect} from './tileDecision.js';
 import {TilePreview} from './tilePreview.js';
 
@@ -24,7 +24,9 @@ const POLL_INTERVAL_MS = 30;
  * drop takes, but with the earlier size it remembered (or none) instead of the current one, and
  * has the Tile held for a short time against the application changing the window (ADR 0023).
  * It also tells, through setDefaultSizeSource(), the free size an application is known to have
- * (ADR 0015): a window that leaves a Tile without a size of its own gets that one. And it tells,
+ * (ADR 0015): a window that leaves a Tile without a size of its own gets that one. It answers,
+ * through wasInFullTileAtGrab(), whether a window the user took hold of sat in the whole-screen
+ * Tile, which its record no longer says then (ADR 0016). And it tells,
  * through setSnapListener(), when snapToTile() put a window into a Tile on the user's doing (a
  * Third shortcut, a GNOME half), so the memory saves it at once (ADR 0020).
  */
@@ -37,6 +39,8 @@ export class DragSnap {
         // the window's frame while it is tiled, hold is the Tile's frame while it is held.
         this._tracked = new Map();
         this._drag = null; // {window, state, sourceId} while a move is running
+        // window -> the frame it had when the user last took hold of it in the whole-screen Tile
+        this._grabbedInFullTile = new WeakMap();
         this._signals = [];
         this._defaultSizeOf = () => null;
         this._snapListener = () => {};
@@ -49,6 +53,17 @@ export class DragSnap {
      */
     isUnmaximizing(window) {
         return this._unmaximizing === window;
+    }
+
+    /**
+     * Whether the window was in the whole-screen Tile when the user last took hold of it: it had
+     * that record, or its frame has not changed since a grab at which it had it (the user let go
+     * without resizing, or cancelled with Escape). Ask during or after that grab: this class
+     * handles its start first (it is enabled first). A record can outlive the Tile (a window
+     * maximised and then dragged off), so the caller must also see that the frame is the Tile's.
+     */
+    wasInFullTileAtGrab(window) {
+        return this._grabbedInFullTile.has(window);
     }
 
     /**
@@ -95,6 +110,7 @@ export class DragSnap {
     _onGrabBegin(window, op) {
         if (!window)
             return;
+        this._noteFullTileAtGrab(window); // before the record is dropped below
         if (op !== Meta.GrabOp.MOVING) {
             // Resized or moved by keyboard: the window no longer sits in its Tile.
             this._untrack(window);
@@ -109,6 +125,15 @@ export class DragSnap {
             this._update();
             return GLib.SOURCE_CONTINUE;
         });
+    }
+
+    _noteFullTileAtGrab(window) {
+        const frame = plainRect(window.get_frame_rect());
+        const before = this._grabbedInFullTile.get(window);
+        if (this._tiledWindows.get(window.get_id())?.tile === 'full' || (before && sameRect(before, frame)))
+            this._grabbedInFullTile.set(window, frame);
+        else
+            this._grabbedInFullTile.delete(window);
     }
 
     _onGrabEnd(window, op) {
