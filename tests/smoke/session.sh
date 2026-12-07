@@ -5,10 +5,10 @@ set -u
 SHELL_LOG=/tmp/smoke-shell.log
 FAILS=0
 
-# Maximum runtime of the whole run in seconds (see CLAUDE.md): 250 now, one more for every new
+# Maximum runtime of the whole run in seconds (see CLAUDE.md): 255 now, one more for every new
 # check. The run fails when it takes longer. A single check has no limit of its own; each one
 # prints how long it took since the check before it, so slow spots can be found and sped up.
-MAX_RUNTIME=250
+MAX_RUNTIME=255
 START=$(date +%s.%N)
 LAST=$START
 took() { local now; now=$(date +%s.%N); TOOK=$(awk -v a="$now" -v b="$LAST" 'BEGIN { printf "%.1f", a - b }'); LAST=$now; }
@@ -806,6 +806,7 @@ echo "  Window memory: tiled and maximised windows"
 KINDS="Object.entries(JSON.parse($MEM.get_string('places'))).map(([key, e]) => key + '=' + (e.tile ?? (e.maximized ? 'maximized' : 'free')) + ' ' + Object.values(e.frame) + ' ' + (e.sizeBefore ? e.sizeBefore.width + 'x' + e.sizeBefore.height : '-')).join(';')"
 size_of() { echo "$(titled "$1").map(w => { const r = w.get_frame_rect(); return r.width + 'x' + r.height; })[0]"; } # size_of <title>: JS for "WIDTHxHEIGHT"
 tile_of() { echo "$(titled "$1").map(w => Main.extensionManager.lookup('$UUID').stateObj._tiledWindows.get(w.get_id())?.tile ?? null)[0]"; } # tile_of <title>: JS for the Tile SnapTile has the window in
+size_before_of() { echo "$(titled "$1").map(w => { const s = Main.extensionManager.lookup('$UUID').stateObj._tiledWindows.get(w.get_id())?.sizeBefore; return s ? s.width + 'x' + s.height : null; })[0]"; } # size_before_of <title>: JS for the size SnapTile gives the window back when it leaves its Tile
 LEFT_TILE='{"org.snaptile.MemA": {frame: {x: 0, y: 32, width: 640, height: 688}, tile: "left", sizeBefore: {width: 520, height: 360}}}'
 
 reset_places
@@ -925,6 +926,33 @@ await_true "$(tile_of mem-a) === 'left'"
 check "a window put into GNOME's half is saved at once as SnapTile's left Tile, the half is not taken for its free size" '"org.snaptile.MemA=left 0,32,640,688 400x300"' "$KINDS"
 press_ctrl $RIGHT
 check "a Third shortcut is saved at once" '"org.snaptile.MemA=third-3 854,32,426,688 400x300"' "$KINDS"
+stop_apps
+
+reset_places
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+press_with $SUPER $RIGHT
+await_true "$(tile_of mem-a) === 'right'"
+drag_title 900 46 -300 250
+check "a window dragged out of GNOME's half gets the application's free size back" '"400x300"' "$(size_of mem-a)"
+press_with $SUPER $RIGHT
+await_true "$(tile_of mem-a) === 'right'"
+close_window mem-a
+check "GNOME's right half is remembered as SnapTile's right Tile, closing keeps it" '"org.snaptile.MemA=right 640,32,640,688 400x300"' "$KINDS"
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+check "the next window reopens in SnapTile's right Tile, with the margin" '"[643,35,634,682]|right"' "[$(frame_of mem-a), $(tile_of mem-a)].join('|')"
+stop_apps
+
+# A window already in GNOME's half when SnapTile starts is taken into the Tile, but the start is
+# no change by the user (ADR 0020).
+reset_places
+start_app mem-a PROBE_APP_ID=org.snaptile.MemA
+ev "$DISABLE" >/dev/null
+press_with $SUPER $LEFT
+await_true "$(size_of mem-a) === '640x688'"
+ev "$ENABLE" >/dev/null
+await_true "$(tile_of mem-a) === 'left'"
+check "a window in GNOME's half when SnapTile starts is taken into the left Tile, with the free size to give back" '"[3,35,634,682]|400x300"' "[$(frame_of mem-a), $(size_before_of mem-a)].join('|')"
+check "taking it into the Tile at the start saves nothing" '"org.snaptile.MemA=free 440,226,400,300 -"' "$KINDS"
 stop_apps
 
 # Resizing a window that sits in a Tile is not a free resize.

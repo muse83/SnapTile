@@ -16,8 +16,9 @@ const HALF_SLACK_PX = 1;
  * left or right half Tile. GNOME gives such a window the whole half with no gap around it, so
  * without this only SnapTile's own tiling would have the Window margin. As a Tile the window
  * also gets the window memory and the Third shortcuts like any other tiled window (ADR 0017).
- * Maximised windows are left alone: they have no margin. Everything it adds is removed again by
- * destroy().
+ * Maximised windows are left alone: they have no margin. A window that is in a half already when
+ * SnapTile starts becomes a Tile too, but is not saved: the start is no change by the user (ADR
+ * 0020). Everything it adds is removed again by destroy().
  */
 export class GnomeHalves {
     constructor(dragSnap) {
@@ -32,7 +33,7 @@ export class GnomeHalves {
         this._createdId = global.display.connect('window-created',
             (display, window) => this._watch(window));
         for (const actor of global.get_window_actors())
-            this._watch(actor.meta_window);
+            this._watch(actor.meta_window, {byUser: false});
     }
 
     /** Call from the extension's disable(). */
@@ -48,7 +49,9 @@ export class GnomeHalves {
         this._pending.clear();
     }
 
-    _watch(window) {
+    // `byUser` is false for the look at a window that was open when SnapTile started; what the
+    // window does from then on is the user's.
+    _watch(window, {byUser = true} = {}) {
         if (this._windows.has(window))
             return;
         const check = () => this._check(window);
@@ -59,10 +62,10 @@ export class GnomeHalves {
             this._cancel(window);
         }));
         this._windows.set(window, ids);
-        check();
+        this._check(window, {byUser});
     }
 
-    _check(window) {
+    _check(window, {byUser = true} = {}) {
         if (!this._halfOf(window) || this._pending.has(window))
             return;
         // Not inside Mutter's own handling of the tiling: it would undo what is done there. By
@@ -71,7 +74,7 @@ export class GnomeHalves {
             this._pending.delete(window);
             const tile = this._halfOf(window);
             if (tile)
-                this._dragSnap.snapToTile(window, tile);
+                this._dragSnap.snapToTile(window, tile, {byUser});
             return GLib.SOURCE_REMOVE;
         }));
     }

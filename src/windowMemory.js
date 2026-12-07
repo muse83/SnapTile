@@ -262,10 +262,12 @@ export class WindowMemory {
      * The window was maximised or un-maximised. By the user, once its placement is over: it is
      * saved as soon as it has its new frame (Mutter changes the flags first). A GNOME half
      * (maximised in one direction only) is left to GnomeHalves, which makes it a Tile and so
-     * saves it through the snap listener.
+     * saves it through the snap listener. SnapTile's own un-maximising on the way into a Tile is
+     * not the user's: whoever asked for the Tile saves it.
      */
     _onMaximizedChanged(window) {
-        if (!this._isUserChange(window) || this._windows.get(window).resizedId)
+        if (!this._isUserChange(window) || this._windows.get(window).resizedId ||
+            this._dragSnap.isUnmaximizing(window))
             return;
         if (!window.is_maximized() && (window.maximized_horizontally || window.maximized_vertically))
             return;

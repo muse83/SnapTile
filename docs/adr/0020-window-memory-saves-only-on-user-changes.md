@@ -4,7 +4,8 @@ Status: accepted (2026-12-04, maintainer decision while settling the workspace s
 Replaces "When it is saved" and the closing rules of ADR 0007, and the parts of ADR 0015, ADR 0016
 and ADR 0019 that rely on saving on close or disable. A screen lock no longer disables SnapTile
 (ADR 0022, 2026-12-05). A size change in the second after a resize ends is saved as part of it
-(ADR 0023, 2026-12-05).
+(ADR 0023, 2026-12-05). A window already in a GNOME half when SnapTile starts is no longer saved
+(2026-12-07, maintainer decision).
 
 ## Problem
 
@@ -37,7 +38,8 @@ User changes that save:
 - moving a window to another workspace.
 
 No user change, saves nothing: closing a window (also at logout), disabling the extension (also
-on lock and suspend), GNOME renumbering its workspaces, an application resizing or maximising
+on lock and suspend), SnapTile turning a window that is in a GNOME half when it starts into its
+half Tile, GNOME renumbering its workspaces, an application resizing or maximising
 its own window, SnapTile putting a new window in place and the Window margin corrections.
 
 A window counts as changed by the user only once its placement is over (also after the wait for
@@ -62,8 +64,7 @@ window's position.
 - Known limits: Mutter does not say who maximised a window or moved it to another workspace.
   An application that maximises its own window after its placement, and Mutter moving windows
   to another workspace when a monitor goes away (with workspaces on the primary monitor only),
-  are taken for the user. A window GNOME has in one of its halves when SnapTile starts is turned
-  into SnapTile's half Tile and saved like Super+Left. A maximise or un-maximise is saved at the
+  are taken for the user. A maximise or un-maximise is saved at the
   window's next size change; if the size does not change, the next one (maybe the
   application's) saves it. An application that ignores SnapTile's un-maximise at start never
   ends its placement, so its maximise and workspace changes are not saved (moves and resizes are).

@@ -25,8 +25,8 @@ const POLL_INTERVAL_MS = 30;
  * has the Tile held for a short time against the application changing the window (ADR 0023).
  * It also tells, through setDefaultSizeSource(), the free size an application is known to have
  * (ADR 0015): a window that leaves a Tile without a size of its own gets that one. And it tells,
- * through setSnapListener(), when snapToTile() put a window into a Tile, which only the user does
- * (a Third shortcut, a GNOME half), so the memory saves it at once (ADR 0020).
+ * through setSnapListener(), when snapToTile() put a window into a Tile on the user's doing (a
+ * Third shortcut, a GNOME half), so the memory saves it at once (ADR 0020).
  */
 export class DragSnap {
     constructor(monitorSizes, tiledWindows) {
@@ -40,11 +40,20 @@ export class DragSnap {
         this._signals = [];
         this._defaultSizeOf = () => null;
         this._snapListener = () => {};
+        this._unmaximizing = null; // the window snapWindow() is un-maximising right now
     }
 
     /**
-     * Sets what is called with the window each time snapToTile() has put it into a Tile; null
-     * for nothing.
+     * Whether it is SnapTile that is un-maximising the window right now, to put it into a Tile:
+     * the window's flags change, but that is not the user un-maximising it.
+     */
+    isUnmaximizing(window) {
+        return this._unmaximizing === window;
+    }
+
+    /**
+     * Sets what is called with the window each time snapToTile() has put it into a Tile on the
+     * user's doing; null for nothing.
      */
     setSnapListener(listener) {
         this._snapListener = listener ?? (() => {});
@@ -176,8 +185,14 @@ export class DragSnap {
         const frame = insetRect(rect, margin);
         const room = insetRect(workArea, margin);
         this._stopFollowingFrame(entry);
-        if (isMaximizedOrHalf(window))
-            window.unmaximize();
+        if (isMaximizedOrHalf(window)) {
+            this._unmaximizing = window;
+            try {
+                window.unmaximize(); // the flags are notified before it returns
+            } finally {
+                this._unmaximizing = null;
+            }
+        }
         entry.hold = hold ? holdPlace(frame, plainRect(window.get_frame_rect()), nowMs()) : null;
         window.move_resize_frame(true, frame.x, frame.y, frame.width, frame.height);
         // A window with a minimum size larger than the Tile ends up bigger than asked for,
@@ -234,8 +249,10 @@ export class DragSnap {
      * Does nothing for a window that cannot be tiled. A maximised window has no free size to
      * give back (its frame is the whole screen), and an already tiled one is as big as its Tile
      * (it keeps the size from before its first tiling): neither takes its size now.
+     * @param {boolean} [options.byUser] whether the user asked for it just now; only then is the
+     *   snap listener told
      */
-    snapToTile(window, tile) {
+    snapToTile(window, tile, {byUser = true} = {}) {
         if (!isTileable(window, {allowMaximized: true}))
             return;
         const workArea = this._workAreaOf(window);
@@ -245,7 +262,8 @@ export class DragSnap {
         this.snapWindow(window, {
             rect: tileRect(tile, workArea), workArea, tile, monitor: window.get_monitor(),
         }, sizeBefore);
-        this._snapListener(window);
+        if (byUser)
+            this._snapListener(window);
     }
 
     /**

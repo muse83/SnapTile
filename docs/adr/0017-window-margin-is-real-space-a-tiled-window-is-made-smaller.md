@@ -51,6 +51,8 @@ whole work area, with no margin (maintainer's call, to be revisited if wanted).
   not taken for a half: GNOME raises the flag before the window has its new size, and the old
   frame would otherwise be taken for the new half, so the next Super+arrow would do nothing.
 - The conversion runs from an idle callback, not inside Mutter's own tiling handling.
+- A window that is in a half already when SnapTile starts is converted too, but its place is not
+  saved: starting SnapTile is no change by the user (ADR 0020).
 - Only the left and right halves exist in GNOME's shortcuts. GNOME's edge tiling by dragging
   is replaced by SnapTile and must stay switched off.
 - Super+Left on a window that SnapTile tiled into the right half moves it to the left half,
