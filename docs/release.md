@@ -4,7 +4,7 @@
 
 1. `npm test` and `tests/smoke/run.sh` pass on GNOME 50 and 51.
 2. `./scripts/pack.sh` builds `dist/snaptile@muse83.shell-extension.zip`. The script fails if
-   the zip holds a compiled schema (the review guidelines forbid it).
+   the zip holds a compiled schema (the review guidelines forbid it) or `session-modes` (ADR 0024).
 3. `SMOKE_ZIP=dist/snaptile@muse83.shell-extension.zip tests/smoke/run.sh` passes: the zip
    itself, not `src/`, loads and works.
 4. Tag the commit that was packed (`git tag v1.0.1`) and push the tag.
@@ -26,8 +26,8 @@
 - **Mutter D-Bus call**: `GetCurrentState` on the session bus to learn monitor sizes and ids.
   Read-only, no other bus calls.
 - **Notification**: shown while GNOME's own edge tiling is on. No other notifications.
-- **`unlock-dialog` session mode** (ADR 0022): SnapTile keeps running on the lock screen because
-  the window memory loses its state and misplaces windows otherwise. The Third shortcuts are
-  removed while locked; `disable()` has the required comment.
+- **No `session-modes`** (ADR 0024): the review of 1.1.6 rejected `unlock-dialog`. GNOME disables
+  SnapTile on the lock screen; the window memory saves only on user changes, so that costs nothing
+  that is stored.
 - **No subprocesses, no network, no files outside the extension's settings.**
 - **Licence**: GPL-3.0-or-later, SPDX header in every source file.

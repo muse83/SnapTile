@@ -1047,32 +1047,22 @@ check "disabling does not save the open tiled window" '"org.snaptile.MemB=free 5
 ev "$ENABLE" >/dev/null
 stop_apps
 
-echo "  Window memory: locking the screen (also on suspend) changes nothing (ADR 0022)"
+echo "  Window memory: locking the screen (also on suspend) disables SnapTile and saves nothing (ADR 0024)"
 # The headless shell has no lock screen; locking is the session mode change GNOME makes for it,
 # which is what switches extensions off and on. The test helper keeps running while locked.
 LOCK="(Main.sessionMode.pushMode('unlock-dialog'), 1)"
 UNLOCK="(Main.sessionMode.popMode('unlock-dialog'), 1)"
 set_places "$MEM_A"
-start_app mem-b PROBE_APP_ID=org.snaptile.MemB
-# The application makes its window as large as the work area itself: free, exactly where the
-# whole-screen Tile puts a window, and no change by the user.
-place_window mem-b 3 35 1274 682
 # Two windows of one application; the user moves the first (at 120,90), the second stays at its offset.
 start_app mem-a PROBE_APP_ID=org.snaptile.MemA PROBE_SECOND=1
 drag_title 140 104 100 150
+close_window mem-a-2
 BEFORE=$(ev "$PLACES")
 ev "$LOCK" >/dev/null
 # GNOME keeps a removed shortcut in its list with no mode it works in (Shell.ActionMode.NONE, 0).
-check "the Third shortcuts are switched off while the screen is locked" 0 "Main.wm._allowedKeybindings['tile-left-third'] ?? 0"
-close_window mem-a
-close_window mem-a-2
-# A window opened while locked is not shown, so wait for it to have a frame, not to be shown.
-launch_app mem-a PROBE_APP_ID=org.snaptile.MemA
-await_true "$(frame_of mem-a) === '[220,240,520,360]'"
-check "a window opened while the screen is locked gets the place the user moved the application's window to before" '"[220,240,520,360]"' "$(frame_of mem-a)"
+check "the Third shortcuts are gone while the screen is locked" 0 "Main.wm._allowedKeybindings['tile-left-third'] ?? 0"
 ev "$UNLOCK" >/dev/null
 check "locking and unlocking change nothing remembered" "$BEFORE" "$PLACES"
-check "after unlocking, a free window as large as the work area is not taken for the whole-screen Tile" null "$(tile_of mem-b)"
 ev "$(titled mem-a)[0].activate(global.get_current_time()), 1" >/dev/null
 press_ctrl $LEFT
 check "after unlocking, the Third shortcuts work again" '"[3,35,421,682]"' "$(frame_of mem-a)"

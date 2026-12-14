@@ -31,6 +31,13 @@ Default five-label vocabulary (needs-triage, needs-info, ready-for-agent, ready-
 
 Single-context: one `GLOSSARY.md` + `docs/adr/` at the repo root. See `docs/agents/domain.md`.
 
+## No session modes
+
+`src/metadata.json` must not declare `session-modes` (extensions.gnome.org rejected 1.1.6 for it).
+SnapTile is disabled on every screen lock and enabled again on unlocking, and that is fine. Do not
+add the key or lock-screen handling back. See `docs/adr/0024-snaptile-does-not-run-on-the-lock-screen.md`.
+`scripts/pack.sh` fails if the key is there.
+
 ## Smoke test maximum runtime
 
 The whole smoke test (`tests/smoke/run.sh`, both GNOME versions in parallel) may take at most

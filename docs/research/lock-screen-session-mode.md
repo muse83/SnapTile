@@ -1,5 +1,8 @@
 # Keeping SnapTile running on the lock screen: what GNOME and its reviewers allow
 
+> Superseded 2026-12-14: the extensions.gnome.org review of 1.1.6 rejected `unlock-dialog` for
+> SnapTile (ADR 0024). Kept as the record of what was measured.
+
 Date: 2026-12-05. Ticket: "Window memory survives screen lock and suspend".
 Sources (read 2026-12-05):
 

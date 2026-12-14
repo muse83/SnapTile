@@ -27,8 +27,12 @@ docker run --rm --entrypoint bash -u "$(id -u):$(id -g)" \
 zip="$(ls "$root"/dist/*.shell-extension.zip)"
 echo "Built $zip"
 python3 -I - "$zip" <<'PY'
-import sys, zipfile
-names = sorted(zipfile.ZipFile(sys.argv[1]).namelist())
+import json, sys, zipfile
+z = zipfile.ZipFile(sys.argv[1])
+names = sorted(z.namelist())
+# The review rejected `session-modes` for this extension (ADR 0024).
+if "session-modes" in json.loads(z.read("metadata.json")):
+    sys.exit("error: metadata.json declares session-modes (ADR 0024)")
 print("\n".join(names))
 # The review guidelines forbid compiled schemas in the zip (extensions.gnome.org builds them).
 if any(n.endswith("gschemas.compiled") for n in names):

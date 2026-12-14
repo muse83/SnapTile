@@ -2,8 +2,9 @@
 
 Status: accepted (2026-12-04, maintainer decision while settling the workspace setting).
 Replaces "When it is saved" and the closing rules of ADR 0007, and the parts of ADR 0015, ADR 0016
-and ADR 0019 that rely on saving on close or disable. A screen lock no longer disables SnapTile
-(ADR 0022, 2026-12-05). A size change in the second after a resize ends is saved as part of it
+and ADR 0019 that rely on saving on close or disable. ADR 0022 (2026-12-05) kept
+SnapTile running on a screen lock; ADR 0024 (2026-12-14) took that back, a lock disables it
+again and saves nothing. A size change in the second after a resize ends is saved as part of it
 (ADR 0023, 2026-12-05). A window already in a GNOME half when SnapTile starts is no longer saved
 (2026-12-07, maintainer decision).
 

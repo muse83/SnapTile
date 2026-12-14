@@ -36,12 +36,8 @@ export default class SnapTileExtension extends Extension {
     }
 
     disable() {
-        // SnapTile uses the unlock-dialog session mode so that a screen lock (also on suspend)
-        // does not disable it: the window memory knows things about the open windows that cannot
-        // be read back from them (which window the user tiled where, the windows still waiting
-        // for their place), and a window opened while locked must still get its place (ADR 0022).
-        // While locked the Third shortcuts, the only keyboard handling, are removed
-        // (KeyboardTiling).
+        // GNOME calls this on every screen lock (also on suspend) and enable() again on unlocking:
+        // SnapTile does not run on the lock screen (ADR 0024).
         this._gnomeHalves?.destroy();
         this._gnomeHalves = null;
         this._keyboardTiling?.destroy();

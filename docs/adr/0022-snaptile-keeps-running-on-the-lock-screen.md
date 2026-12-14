@@ -1,6 +1,7 @@
 # SnapTile keeps running on the lock screen
 
-Status: accepted (2026-12-03, maintainer decision on the ticket "Window memory survives screen
+Status: replaced by ADR 0024 (2026-12-14; the extensions.gnome.org review rejected the session
+mode). Was: accepted (2026-12-03, maintainer decision on the ticket "Window memory survives screen
 lock and suspend": keep running through the lock screen if no GNOME convention forbids it;
 checked 2026-12-05 in `docs/research/lock-screen-session-mode.md`). Changes the part of ADR 0020
 that says GNOME disables SnapTile on every lock and suspend.
